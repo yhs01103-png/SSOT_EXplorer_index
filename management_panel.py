@@ -25,6 +25,7 @@ from datetime import datetime
 
 from PySide6.QtCore import QProcess
 from PySide6.QtWidgets import (
+    QFileDialog,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -43,6 +44,7 @@ import router_watcher
 import ssot_background_watchdog
 from main_view import (
     find_python_interpreter,
+    format_core_path_text,
     format_orchestration_log_text,
     format_proposals_text,
     format_registry_text,
@@ -76,6 +78,10 @@ def _load_shared_docs() -> list[dict]:
     except (OSError, json.JSONDecodeError):
         return []
     return data.get("sharedDocs", [])
+
+
+def _load_core_path() -> dict | None:
+    return router_registry.load_core_path(REGISTRY_PATH)
 
 
 def _load_registry_raw() -> dict:
@@ -121,6 +127,67 @@ class ManagementPanel(QWidget):
         self.schema_view = QTextBrowser()
         self.schema_view.setMaximumHeight(90)
         layout.addWidget(self.schema_view)
+
+        # 2026-09-08 — corePath(D-109가 스키마+MCP /shortcut·/snippet만
+        # 만들고 남겨둔 등록 UX 갭). 앵커(path)는 shortcuts/snippets와 성격이
+        # 달라 저장 함수도 다르다 — add_core_shortcut/add_core_snippet는
+        # 리스트에 append만 하지만, 앵커는 corePath.path 자체를 덮어쓰는
+        # 값이라 save_anchor()가 먼저 load_core_path로 기존 corePath 전체를
+        # 읽어 path만 바꾸고 다시 저장한다(save_core_path가 corePath 필드
+        # 전체를 통째로 교체하므로, 안 그러면 이미 등록된 shortcuts/snippets가
+        # 날아간다 — router_registry.save_core_path 계약 그대로).
+        # shortcuts/snippets는 name 네임스페이스가 서로 달라(add_core_shortcut/
+        # add_core_snippet, router_registry.py) 등록 실패도 각자 QMessageBox로
+        # 따로 알린다.
+        layout.addWidget(QLabel("corePath (MCP /shortcut·/snippet이 읽는 경로+단축키/문구 등록)"))
+        self.core_path_view = QTextBrowser()
+        self.core_path_view.setMaximumHeight(120)
+        layout.addWidget(self.core_path_view)
+
+        anchor_row = QHBoxLayout()
+        self.anchor_path_input = QLineEdit()
+        self.anchor_path_input.setPlaceholderText("코어 세션을 열 폴더 경로(필수)")
+        anchor_browse_btn = QPushButton("찾아보기")
+        anchor_browse_btn.clicked.connect(self.browse_anchor_path)
+        anchor_save_btn = QPushButton("앵커 저장")
+        anchor_save_btn.clicked.connect(self.save_anchor)
+        anchor_row.addWidget(self.anchor_path_input, 1)
+        anchor_row.addWidget(anchor_browse_btn)
+        anchor_row.addWidget(anchor_save_btn)
+        layout.addLayout(anchor_row)
+
+        shortcut_row = QHBoxLayout()
+        self.shortcut_name_input = QLineEdit()
+        self.shortcut_name_input.setPlaceholderText("name(필수)")
+        self.shortcut_path_input = QLineEdit()
+        self.shortcut_path_input.setPlaceholderText("path(선택)")
+        self.shortcut_command_input = QLineEdit()
+        self.shortcut_command_input.setPlaceholderText("command(필수)")
+        self.shortcut_desc_input = QLineEdit()
+        self.shortcut_desc_input.setPlaceholderText("description(선택)")
+        shortcut_add_btn = QPushButton("shortcut 등록")
+        shortcut_add_btn.clicked.connect(self.add_shortcut)
+        shortcut_row.addWidget(self.shortcut_name_input, 1)
+        shortcut_row.addWidget(self.shortcut_path_input, 1)
+        shortcut_row.addWidget(self.shortcut_command_input, 2)
+        shortcut_row.addWidget(self.shortcut_desc_input, 1)
+        shortcut_row.addWidget(shortcut_add_btn)
+        layout.addLayout(shortcut_row)
+
+        snippet_row = QHBoxLayout()
+        self.snippet_name_input = QLineEdit()
+        self.snippet_name_input.setPlaceholderText("name(필수)")
+        self.snippet_prompt_input = QLineEdit()
+        self.snippet_prompt_input.setPlaceholderText("prompt(필수 — 그대로 반환될 문구)")
+        self.snippet_desc_input = QLineEdit()
+        self.snippet_desc_input.setPlaceholderText("description(선택)")
+        snippet_add_btn = QPushButton("snippet 등록")
+        snippet_add_btn.clicked.connect(self.add_snippet)
+        snippet_row.addWidget(self.snippet_name_input, 1)
+        snippet_row.addWidget(self.snippet_prompt_input, 2)
+        snippet_row.addWidget(self.snippet_desc_input, 1)
+        snippet_row.addWidget(snippet_add_btn)
+        layout.addLayout(snippet_row)
 
         # 2026-08-14(D-042) — Inbox 감시 로그(경량 O-006, 감지+기록만).
         layout.addWidget(QLabel("Inbox 감시 로그 (최근 20건)"))
@@ -211,6 +278,7 @@ class ManagementPanel(QWidget):
         self.registry_view.setPlainText(f"[공용문서(sharedDocs)]\n{docs_text}\n\n[루트]\n{roots_text}")
         errors = validate_registry(_load_registry_raw())
         self.schema_view.setPlainText(format_schema_validation_text(errors))
+        self.core_path_view.setPlainText(format_core_path_text(_load_core_path()))
         self.watcher_log_view.setPlainText(format_watcher_log_text(router_watcher.load_watcher_log()))
         self.keyword_registry_view.setPlainText(
             router_keyword_registry.format_keyword_registry_text(router_keyword_registry.load_keyword_registry())
@@ -232,6 +300,66 @@ class ManagementPanel(QWidget):
             self.log_view.setPlainText(text[-5000:])
         else:
             self.log_view.setPlainText("(로그 없음 — 아직 드리프트 감지 안 됨)")
+
+    def browse_anchor_path(self):
+        folder = QFileDialog.getExistingDirectory(self, "corePath 앵커로 지정할 폴더 선택")
+        if folder:
+            self.anchor_path_input.setText(folder)
+
+    def save_anchor(self):
+        path = self.anchor_path_input.text().strip()
+        if not path:
+            QMessageBox.warning(self, "저장 실패", "path는 필수입니다.")
+            return
+        core = _load_core_path() or {}
+        core["path"] = path
+        router_registry.save_core_path(core, REGISTRY_PATH)
+        self.anchor_path_input.clear()
+        self.refresh()
+
+    def add_shortcut(self):
+        name = self.shortcut_name_input.text().strip()
+        command = self.shortcut_command_input.text().strip()
+        if not name or not command:
+            QMessageBox.warning(self, "등록 실패", "name과 command는 필수입니다.")
+            return
+        entry = {"name": name, "command": command}
+        path = self.shortcut_path_input.text().strip()
+        if path:
+            entry["path"] = path
+        description = self.shortcut_desc_input.text().strip()
+        if description:
+            entry["description"] = description
+        try:
+            router_registry.add_core_shortcut(entry, REGISTRY_PATH)
+        except ValueError as exc:
+            QMessageBox.warning(self, "등록 실패", str(exc))
+            return
+        self.shortcut_name_input.clear()
+        self.shortcut_path_input.clear()
+        self.shortcut_command_input.clear()
+        self.shortcut_desc_input.clear()
+        self.refresh()
+
+    def add_snippet(self):
+        name = self.snippet_name_input.text().strip()
+        prompt = self.snippet_prompt_input.text().strip()
+        if not name or not prompt:
+            QMessageBox.warning(self, "등록 실패", "name과 prompt는 필수입니다.")
+            return
+        entry = {"name": name, "prompt": prompt}
+        description = self.snippet_desc_input.text().strip()
+        if description:
+            entry["description"] = description
+        try:
+            router_registry.add_core_snippet(entry, REGISTRY_PATH)
+        except ValueError as exc:
+            QMessageBox.warning(self, "등록 실패", str(exc))
+            return
+        self.snippet_name_input.clear()
+        self.snippet_prompt_input.clear()
+        self.snippet_desc_input.clear()
+        self.refresh()
 
     def run_drift_check(self):
         if not DRIFT_SCRIPT_PATH.exists():

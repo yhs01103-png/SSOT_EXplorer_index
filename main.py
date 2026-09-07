@@ -65,6 +65,7 @@ import router_registry
 from main_view import (  # noqa: E402
     _is_or_under,  # noqa: F401
     find_relations_for_path,
+    format_core_path_text,  # noqa: F401
     format_orchestration_log_text,  # noqa: F401
     format_proposals_text,  # noqa: F401
     format_registry_text,  # noqa: F401

@@ -363,6 +363,37 @@ def format_shared_docs_text(shared_docs: list[dict]) -> str:
     return "\n\n".join(lines)
 
 
+def format_core_path_text(core: dict | None) -> str:
+    """corePath(단일 앵커) + shortcuts[]/snippets[]를 정리된 텍스트로.
+    로그뷰들과 달리 등록 순서 그대로 보여준다(최신순 아님 — 개수가 적고
+    "몇 번째로 등록했나"보다 "뭐가 있나"가 더 중요한 목록이라 로그류의
+    _format_recent_log_text를 재사용하지 않는다)."""
+    # 앵커(path)와 shortcuts/snippets는 별도로 등록된다(앵커를 설정하는
+    # GUI/CLI가 아직 없어 코드로만 만들 수 있음) — 앵커가 없어도 이미
+    # 등록된 shortcuts/snippets는 그대로 보여준다.
+    if not core:
+        return "(corePath 미등록)"
+    lines = [f"경로: {core['path']}" if core.get("path") else "경로: (미설정)"]
+    shortcuts = core.get("shortcuts", [])
+    lines.append("\n[shortcuts]")
+    if shortcuts:
+        for s in shortcuts:
+            desc = f" — {s['description']}" if s.get("description") else ""
+            where = f"{s['path']}에서 " if s.get("path") else ""
+            lines.append(f"■ {s['name']}{desc}\n  {where}{s['command']}")
+    else:
+        lines.append("(없음)")
+    snippets = core.get("snippets", [])
+    lines.append("\n[snippets]")
+    if snippets:
+        for s in snippets:
+            desc = f" — {s['description']}" if s.get("description") else ""
+            lines.append(f"■ {s['name']}{desc}\n  {s['prompt']}")
+    else:
+        lines.append("(없음)")
+    return "\n".join(lines)
+
+
 def _format_recent_log_text(
     entries: list[dict],
     limit: int,

@@ -574,6 +574,139 @@ def test_management_panel_shows_schema_validation(isolated_registry, isolated_qs
     assert "통과" in panel.schema_view.toPlainText()
 
 
+# --------------------------------------------------- D-109 후속: corePath 등록 UI
+
+def test_format_core_path_text_unregistered():
+    assert "미등록" in m.format_core_path_text(None)
+    assert "미등록" in m.format_core_path_text({})
+
+
+def test_format_core_path_text_shows_shortcuts_and_snippets():
+    core = {
+        "path": "C:\\core",
+        "shortcuts": [{"name": "build", "path": "C:\\proj", "command": "npm run build", "description": "빌드"}],
+        "snippets": [{"name": "analyze", "prompt": "이 경로를 정밀 분석해줘"}],
+    }
+    text = m.format_core_path_text(core)
+    assert "C:\\core" in text
+    assert "build" in text and "npm run build" in text and "빌드" in text
+    assert "analyze" in text and "이 경로를 정밀 분석해줘" in text
+
+
+def test_management_panel_shows_core_path_unregistered(isolated_registry, isolated_qsettings):
+    m.save_roots([{"label": "a", "path": "C:\\a"}])
+    panel = m.ManagementPanel()
+    assert "미등록" in panel.core_path_view.toPlainText()
+
+
+def test_management_panel_save_anchor_sets_path(isolated_registry, isolated_qsettings):
+    m.save_roots([{"label": "a", "path": "C:\\a"}])
+    panel = m.ManagementPanel()
+    panel.anchor_path_input.setText("C:\\core")
+    panel.save_anchor()
+    assert "C:\\core" in panel.core_path_view.toPlainText()
+    assert panel.anchor_path_input.text() == ""  # 저장 후 입력칸 비움
+
+
+def test_management_panel_save_anchor_requires_path(isolated_registry, isolated_qsettings, monkeypatch):
+    m.save_roots([{"label": "a", "path": "C:\\a"}])
+    shown = []
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: shown.append(a)))
+    panel = m.ManagementPanel()
+    panel.save_anchor()  # 빈 채로
+    assert shown
+    assert "미등록" in panel.core_path_view.toPlainText()  # 아무것도 저장 안 됐어야 함
+
+
+def test_management_panel_save_anchor_preserves_existing_shortcuts(isolated_registry, isolated_qsettings):
+    """save_core_path는 corePath 필드 전체를 통째로 교체하는 계약이라(D-109
+    router_registry.py 주석), 앵커만 저장하다가 이미 등록된 shortcuts를
+    날려버리는 회귀를 막는 테스트."""
+    m.save_roots([{"label": "a", "path": "C:\\a"}])
+    panel = m.ManagementPanel()
+    panel.shortcut_name_input.setText("build")
+    panel.shortcut_command_input.setText("npm run build")
+    panel.add_shortcut()
+    panel.anchor_path_input.setText("C:\\core")
+    panel.save_anchor()
+    text = panel.core_path_view.toPlainText()
+    assert "C:\\core" in text
+    assert "■ build" in text  # 앵커 저장 뒤에도 shortcut이 그대로 남아있어야 함
+
+
+def test_management_panel_browse_anchor_path_fills_input(isolated_registry, isolated_qsettings, monkeypatch, tmp_path):
+    m.save_roots([{"label": "a", "path": "C:\\a"}])
+    monkeypatch.setattr(management_panel.QFileDialog, "getExistingDirectory", staticmethod(lambda *a, **k: str(tmp_path)))
+    panel = m.ManagementPanel()
+    panel.browse_anchor_path()
+    assert panel.anchor_path_input.text() == str(tmp_path)
+
+
+def test_management_panel_browse_anchor_path_cancelled_leaves_input(isolated_registry, isolated_qsettings, monkeypatch):
+    m.save_roots([{"label": "a", "path": "C:\\a"}])
+    monkeypatch.setattr(management_panel.QFileDialog, "getExistingDirectory", staticmethod(lambda *a, **k: ""))
+    panel = m.ManagementPanel()
+    panel.anchor_path_input.setText("남아있어야 함")
+    panel.browse_anchor_path()
+    assert panel.anchor_path_input.text() == "남아있어야 함"
+
+
+def test_management_panel_add_shortcut_appends_and_refreshes(isolated_registry, isolated_qsettings):
+    m.save_roots([{"label": "a", "path": "C:\\a"}])
+    panel = m.ManagementPanel()
+    panel.shortcut_name_input.setText("build")
+    panel.shortcut_command_input.setText("npm run build")
+    panel.add_shortcut()
+    assert "build" in panel.core_path_view.toPlainText()
+    assert panel.shortcut_name_input.text() == ""  # 등록 후 입력칸 비움
+
+
+def test_management_panel_add_shortcut_requires_name_and_command(isolated_registry, isolated_qsettings, monkeypatch):
+    m.save_roots([{"label": "a", "path": "C:\\a"}])
+    shown = []
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: shown.append(a)))
+    panel = m.ManagementPanel()
+    panel.add_shortcut()  # 둘 다 빈 채로
+    assert shown
+    assert "미등록" in panel.core_path_view.toPlainText()
+
+
+def test_management_panel_add_shortcut_rejects_duplicate_name(isolated_registry, isolated_qsettings, monkeypatch):
+    m.save_roots([{"label": "a", "path": "C:\\a"}])
+    shown = []
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: shown.append(a)))
+    panel = m.ManagementPanel()
+    panel.shortcut_name_input.setText("build")
+    panel.shortcut_command_input.setText("npm run build")
+    panel.add_shortcut()
+    panel.shortcut_name_input.setText("build")
+    panel.shortcut_command_input.setText("다른 명령")
+    panel.add_shortcut()
+    assert shown  # 두 번째 등록에서 경고
+    assert panel.core_path_view.toPlainText().count("■ build") == 1  # "npm run build"에도
+    # "build"가 들어있어 그냥 count("build")로는 단일 등록도 2로 세므로 마커까지 비교
+
+
+def test_management_panel_add_snippet_appends_and_refreshes(isolated_registry, isolated_qsettings):
+    m.save_roots([{"label": "a", "path": "C:\\a"}])
+    panel = m.ManagementPanel()
+    panel.snippet_name_input.setText("analyze")
+    panel.snippet_prompt_input.setText("이 경로를 정밀 분석해줘")
+    panel.add_snippet()
+    assert "analyze" in panel.core_path_view.toPlainText()
+    assert panel.snippet_name_input.text() == ""
+
+
+def test_management_panel_add_snippet_requires_name_and_prompt(isolated_registry, isolated_qsettings, monkeypatch):
+    m.save_roots([{"label": "a", "path": "C:\\a"}])
+    shown = []
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: shown.append(a)))
+    panel = m.ManagementPanel()
+    panel.add_snippet()  # 둘 다 빈 채로
+    assert shown
+    assert "미등록" in panel.core_path_view.toPlainText()
+
+
 def test_management_panel_shows_keyword_registry(isolated_registry, isolated_qsettings):
     """D-044 — 빈 상태에서도 안내 문구가 뜨는지(크래시 없이)만 확인, 채워진
     상태 렌더링은 test_router_keyword_registry.py의 format 함수 테스트가 커버."""
