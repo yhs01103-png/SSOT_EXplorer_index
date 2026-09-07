@@ -69,6 +69,10 @@ from pathlib import Path
 
 import router_proposals
 import router_registry
+from router_notify import (  # 2026-09-07 — 토스트 레이어로 이관, 재노출만(아래 참고)
+    ToastProviderNotConfigured,
+    send_toast,
+)
 from router_paths import (
     WATCHDOG_LOG_PATH,  # D-098, O-021 Stage 1 — 경로 레이어로 이관, 재노출만
 )
@@ -92,22 +96,6 @@ DEFAULT_SCHEDULE_TIME = "09:00"  # HH:MM, schtasks /st 형식
 # 다른 진단성 로그(세션 컨텍스트 로그 500개)보다 넉넉하게 잡는다.
 # (WATCHDOG_LOG_PATH는 router_paths.py에서 이관된 값 — 상단 import 참고)
 WATCHDOG_LOG_MAX_ENTRIES = 2000
-
-
-class ToastProviderNotConfigured(Exception):
-    """win11toast(선택적 의존성, `notify` extra)가 설치 안 됐을 때 — 스캔/
-    큐잉은 그대로 진행되고 토스트만 건너뛴다(router_embeddings.
-    EmbeddingProviderNotConfigured와 동일한 스켈레톤 패턴, D-044/067)."""
-
-
-def send_toast(title: str, body: str) -> None:
-    try:
-        from win11toast import toast
-    except ImportError as e:
-        raise ToastProviderNotConfigured(
-            "win11toast가 설치돼 있지 않습니다 — `pip install ssot-explorer[notify]`"
-        ) from e
-    toast(title, body)
 
 
 def _already_queued(pending: list[dict], target_type: str, target_label: str, action_type: str) -> bool:

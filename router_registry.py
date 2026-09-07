@@ -344,6 +344,59 @@ def read_ssot_label_marker(readme_path: Path) -> str | None:
     return None
 
 
+# --------------------------------------------------------------- corePath
+# roots[]/labeledFolders[]와 달리 계층 판정(prefix-match)이 필요 없는 단일
+# 고정 앵커 하나뿐이라 배열이 아니라 최상위 스칼라(object) 값이다. 위험
+# 프로필이 roots/labeledFolders보다 developerMode(단일 소유자가 드물게
+# 고치는 UI 토글, router_proposals.is_developer_mode/set_developer_mode)에
+# 훨씬 가까워서 OCC(해시 비교 충돌감지)는 일부러 안 한다 — 필요해지면
+# save_roots와 같은 패턴으로 승격 가능(H-009식 "재현 후 대응").
+def load_core_path(registry_path: Path) -> dict | None:
+    if not registry_path.exists():
+        return None
+    try:
+        data = json.loads(registry_path.read_text(encoding="utf-8-sig"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return data.get("corePath")
+
+
+def save_core_path(entry: dict, registry_path: Path) -> None:
+    """corePath 필드만 갱신 — roots/sharedDocs/relations/labeledFolders 등
+    나머지는 기존 파일에서 그대로 보존(save_labeled_folders와 동일한 병합
+    저장 원칙). set_developer_mode와 마찬가지로 OCC 검사는 생략."""
+    payload: dict = {}
+    if registry_path.exists():
+        try:
+            payload = json.loads(registry_path.read_text(encoding="utf-8-sig"))
+        except (OSError, json.JSONDecodeError):
+            payload = {}
+    payload["corePath"] = entry
+    router_proposals.atomic_write_json(registry_path, payload)
+
+
+def add_core_shortcut(entry: dict, registry_path: Path) -> None:
+    """add_labeled_folder와 동일한 계약 — 같은 name이 이미 있으면 ValueError."""
+    core = load_core_path(registry_path) or {}
+    shortcuts = core.setdefault("shortcuts", [])
+    if any(s["name"] == entry["name"] for s in shortcuts):
+        raise ValueError(f"shortcut name '{entry['name']}'은(는) 이미 등록돼 있습니다.")
+    shortcuts.append(entry)
+    save_core_path(core, registry_path)
+
+
+def add_core_snippet(entry: dict, registry_path: Path) -> None:
+    """add_core_shortcut과 동일한 계약(별도 name 네임스페이스 — shortcut과
+    snippet은 같은 이름을 각자 따로 가질 수 있다, 성격이 다른 두 목록이라
+    충돌 검사도 섞지 않는다)."""
+    core = load_core_path(registry_path) or {}
+    snippets = core.setdefault("snippets", [])
+    if any(s["name"] == entry["name"] for s in snippets):
+        raise ValueError(f"snippet name '{entry['name']}'은(는) 이미 등록돼 있습니다.")
+    snippets.append(entry)
+    save_core_path(core, registry_path)
+
+
 # ------------------------------------------------------------- 대기 큐(D-087)
 # GUI(main.py)와 Claude Code 세션은 서로 직접 통신하는 채널이 없다 — 유일한
 # 접점은 이 레지스트리 파일. GUI의 "README 등록/경로 수정/은퇴" 버튼은

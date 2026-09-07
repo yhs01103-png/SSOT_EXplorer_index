@@ -756,3 +756,125 @@ def test_tools_are_registered_on_server():
     assert "list_registered_actions" in names
     assert "list_missing_index_folders" in names
     assert "check_labeled_folders_audit" in names
+
+
+def test_prompts_are_registered_on_server():
+    """test_tools_are_registered_on_server와 대칭 — list_prompts()로 shortcut/
+    snippet 둘 다 등록됐는지 확인."""
+    import asyncio
+
+    prompts = asyncio.run(mcp_srv.server.list_prompts())
+    names = {p.name for p in prompts}
+    assert "shortcut" in names
+    assert "snippet" in names
+
+
+# ---------------------------------------------------------------- shortcut
+
+def _register_core_shortcut(name: str, command: str, path: str = ""):
+    rr.add_core_shortcut({"name": name, "command": command, "path": path}, m.REGISTRY_PATH)
+
+
+def test_shortcut_prompt_returns_matched_command():
+    _register_core_shortcut("build", "npm run build", path="C:\\proj")
+    result = mcp_srv.shortcut("build")
+    assert "npm run build" in result
+    assert "C:\\proj" in result
+
+
+def test_shortcut_prompt_no_match_lists_available_names():
+    _register_core_shortcut("build", "npm run build")
+    result = mcp_srv.shortcut("no-such-name")
+    assert "build" in result
+    assert "no-such-name" in result
+
+
+def test_shortcut_prompt_no_entries_registered_yet():
+    """corePath 자체가 아직 없을 때도(레지스트리에 corePath 키가 전혀 없음)
+    예외 없이 안내 문구를 반환하는지."""
+    result = mcp_srv.shortcut("anything")
+    assert "anything" in result
+    assert "shortcut" in result
+
+
+def test_shortcut_prompt_gated_when_developer_mode_off():
+    _register_core_shortcut("build", "npm run build")
+    rp.set_developer_mode(False, m.REGISTRY_PATH)
+    result = mcp_srv.shortcut("build")
+    assert result == mcp_srv._DEV_MODE_OFF["message"]
+
+
+# ----------------------------------------------------------------- snippet
+
+def _register_core_snippet(name: str, prompt_text: str):
+    rr.add_core_snippet({"name": name, "prompt": prompt_text}, m.REGISTRY_PATH)
+
+
+def test_snippet_prompt_returns_raw_prompt_text_unwrapped():
+    """이 기능의 핵심 동작을 정의하는 테스트 — shortcut과 달리 실행지시
+    문장으로 감싸지 않고 저장된 원문을 그대로 돌려줘야 "복사 붙여넣기"가
+    성립한다."""
+    _register_core_snippet("analyze", "이 경로를 정밀 분석해줘")
+    result = mcp_srv.snippet("analyze")
+    assert result == "이 경로를 정밀 분석해줘"
+
+
+def test_snippet_prompt_no_match_lists_available_names():
+    _register_core_snippet("analyze", "이 경로를 정밀 분석해줘")
+    result = mcp_srv.snippet("no-such-name")
+    assert "analyze" in result
+
+
+def test_snippet_prompt_gated_when_developer_mode_off():
+    _register_core_snippet("analyze", "이 경로를 정밀 분석해줘")
+    rp.set_developer_mode(False, m.REGISTRY_PATH)
+    result = mcp_srv.snippet("analyze")
+    assert result == mcp_srv._DEV_MODE_OFF["message"]
+
+
+# -------------------------------------------------------------- completion
+
+def test_completion_handler_filters_shortcut_names_by_partial_value():
+    import asyncio
+
+    from mcp.types import CompletionArgument, PromptReference
+
+    _register_core_shortcut("build-frontend", "npm run build")
+    _register_core_shortcut("build-backend", "make build")
+    _register_core_shortcut("deploy", "make deploy")
+
+    result = asyncio.run(
+        mcp_srv.handle_completion(
+            PromptReference(name="shortcut"), CompletionArgument(name="name", value="build"), None
+        )
+    )
+    assert set(result.values) == {"build-frontend", "build-backend"}
+
+
+def test_completion_handler_returns_none_for_unrelated_ref():
+    import asyncio
+
+    from mcp.types import CompletionArgument, PromptReference
+
+    result = asyncio.run(
+        mcp_srv.handle_completion(
+            PromptReference(name="some_other_tool"), CompletionArgument(name="name", value=""), None
+        )
+    )
+    assert result is None
+
+
+def test_completion_handler_empty_when_developer_mode_off():
+    import asyncio
+
+    from mcp.types import CompletionArgument, PromptReference
+
+    _register_core_shortcut("build", "npm run build")
+    rp.set_developer_mode(False, m.REGISTRY_PATH)
+
+    result = asyncio.run(
+        mcp_srv.handle_completion(
+            PromptReference(name="shortcut"), CompletionArgument(name="name", value=""), None
+        )
+    )
+    assert result.values == []

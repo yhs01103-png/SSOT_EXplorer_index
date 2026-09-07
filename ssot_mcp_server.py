@@ -80,6 +80,7 @@ from datetime import date
 from pathlib import Path
 
 from mcp.server import MCPServer
+from mcp.types import Completion
 
 import router_orchestrator  # Qt 미의존 순수 모듈 — main.py와 달리 순환참조 없이 top-level import 가능
 import router_registry  # Qt 미의존(D-069/D-071) — load_roots/find_index_files
@@ -130,7 +131,7 @@ _DEV_MODE_OFF = {
 }
 
 
-def _dev_mode_gate(*, returns_list: bool):
+def _dev_mode_gate(*, returns_list: bool = False, returns_str: bool = False):
     """D-097 — `if not is_developer_mode(REGISTRY_PATH): return ...` 2줄
     가드가 tool 8개에 그대로 복붙돼 있던 걸(상용 비교 분석에서 지적된
     지점) 데코레이터 하나로 모은다. 반환 타입이 tool마다 dict 하나
@@ -147,8 +148,18 @@ def _dev_mode_gate(*, returns_list: bool):
     스키마 생성), 테스트가 `mcp_srv.<tool>(...)`으로 직접 불러도 동일하게
     동작한다(server.tool()이 원본을 그대로 반환한다는 기존 실측 확인,
     test_ssot_mcp_server.py 상단 참고 — 이 데코레이터를 하나 더 씌워도 그
-    성질은 그대로 유지됨)."""
-    off_value = [_DEV_MODE_OFF] if returns_list else _DEV_MODE_OFF
+    성질은 그대로 유지됨. server.prompt()도 동일하게 원본을 그대로
+    반환하므로 `shortcut`/`snippet` 프롬프트도 이 데코레이터를 그대로
+    씀 — `returns_str=True`, str 하나를 반환하는 세 번째 모드).
+    `returns_list`/`returns_str` 둘 다 False면 dict 하나짜리 반환(기존
+    2개 tool)."""
+    off_value: str | list[dict] | dict
+    if returns_str:
+        off_value = _DEV_MODE_OFF["message"]
+    elif returns_list:
+        off_value = [_DEV_MODE_OFF]
+    else:
+        off_value = _DEV_MODE_OFF
 
     def decorator(func):
         @functools.wraps(func)
@@ -466,6 +477,69 @@ def check_labeled_folders_audit(label: str | None = None) -> list[dict]:
             }
         )
     return results
+
+
+def _core_path_entry() -> dict:
+    return router_registry.load_core_path(REGISTRY_PATH) or {}
+
+
+@server.prompt(
+    name="shortcut",
+    description="등록된 셸 명령/경로 바로가기 중 하나를 골라 실행 지시를 만든다",
+)
+@_dev_mode_gate(returns_str=True)
+def shortcut(name: str) -> str:
+    """corePath.shortcuts[]에서 name이 일치하는 항목을 찾아, Claude Code
+    (호출한 에이전트) 자신이 Bash 도구로 직접 실행하도록 지시하는 문장을
+    반환한다 — SSOT_Explorer/MCP 서버는 이번에도 아무것도 실행하지 않는다
+    (P-01 그대로 유지, 유일한 실행 주체는 항상 호출한 에이전트). 일치하는
+    항목이 없으면 예외 대신 등록된 이름 목록을 안내한다(다른 tool들의
+    label_not_found 관용구와 동일한 우아한 실패 패턴)."""
+    shortcuts = _core_path_entry().get("shortcuts", [])
+    entry = next((s for s in shortcuts if s.get("name") == name), None)
+    if entry is None:
+        names = ", ".join(s.get("name", "") for s in shortcuts) or "(등록된 shortcut 없음)"
+        return f"'{name}' shortcut을 찾을 수 없습니다. 등록된 이름: {names}"
+    path = entry.get("path", "")
+    location = f"{path}에서 " if path else ""
+    return f"다음 명령을 {location}실행하세요(Bash 도구로 직접): {entry['command']}"
+
+
+@server.prompt(
+    name="snippet",
+    description="자주 쓰는 자연어 문구 중 하나를 골라 그대로 붙여넣는다",
+)
+@_dev_mode_gate(returns_str=True)
+def snippet(name: str) -> str:
+    """corePath.snippets[]에서 name이 일치하는 항목을 찾아 저장된 prompt
+    원문을 가공 없이 그대로 반환한다 — "복사 붙여넣기처럼" 쓰는 게 이
+    기능의 핵심이라 shortcut과 달리 실행 지시 문장으로 감싸지 않는다.
+    일치하는 항목이 없으면 등록된 이름 목록을 안내한다."""
+    snippets = _core_path_entry().get("snippets", [])
+    entry = next((s for s in snippets if s.get("name") == name), None)
+    if entry is None:
+        names = ", ".join(s.get("name", "") for s in snippets) or "(등록된 snippet 없음)"
+        return f"'{name}' snippet을 찾을 수 없습니다. 등록된 이름: {names}"
+    return entry["prompt"]
+
+
+@server.completion()
+async def handle_completion(ref, argument, context):
+    """`/shortcut`·`/snippet`의 name 인자를 타이핑할 때 후보를 필터링해
+    보여주는 completion/complete 핸들러 — Tool이 아니라 Prompt를 쓴 이유
+    그 자체(이 메커니즘은 Prompt/리소스템플릿 전용, Tool엔 없음). 개발자
+    모드가 꺼져 있으면 다른 tool/prompt와 동일하게 아무 후보도 안 보여준다
+    (여기서만 이름 목록이 새는 걸 막는 별도 체크 — 반환 타입이 Completion
+    이라 `_dev_mode_gate`의 기존 세 모드 중 어디에도 안 맞아 인라인으로 둠)."""
+    if getattr(ref, "name", None) not in ("shortcut", "snippet"):
+        return None
+    if not is_developer_mode(REGISTRY_PATH):
+        return Completion(values=[])
+    core = _core_path_entry()
+    pool = core.get("shortcuts", []) if ref.name == "shortcut" else core.get("snippets", [])
+    partial = (argument.value or "").lower()
+    names = [e.get("name", "") for e in pool if partial in e.get("name", "").lower()]
+    return Completion(values=names[:100])
 
 
 def main() -> None:

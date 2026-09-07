@@ -514,3 +514,91 @@ def test_load_folder_snapshot_unknown_label_returns_empty(tmp_path):
     snapshot_path = tmp_path / "snapshots.json"
     rr.save_folder_snapshot("a", {"sub": True}, snapshot_path)
     assert rr.load_folder_snapshot("no-such-label", snapshot_path) == {}
+
+
+# --------------------------------------------------------------- corePath
+
+def test_load_core_path_returns_none_when_absent(tmp_path):
+    registry_path = tmp_path / "ssot-roots.json"
+    assert rr.load_core_path(registry_path) is None
+
+
+def test_save_core_path_round_trips(tmp_path):
+    registry_path = tmp_path / "ssot-roots.json"
+    rr.save_core_path({"path": "C:\\core", "registryPath": "C:\\core\\.claude\\ssot-roots.json"}, registry_path)
+    core = rr.load_core_path(registry_path)
+    assert core["path"] == "C:\\core"
+    assert core["registryPath"] == "C:\\core\\.claude\\ssot-roots.json"
+
+
+def test_save_core_path_preserves_other_keys(tmp_path):
+    registry_path = tmp_path / "ssot-roots.json"
+    rr.save_roots([{"label": "root-a", "path": "C:\\root-a"}], registry_path)
+    rr.add_labeled_folder({"label": "folder-a", "path": "C:\\folder-a"}, registry_path)
+    rr.save_core_path({"path": "C:\\core"}, registry_path)
+    assert [r["label"] for r in rr.load_roots(registry_path)] == ["root-a"]
+    assert [f["label"] for f in rr.load_labeled_folders(registry_path)] == ["folder-a"]
+
+
+def test_save_core_path_does_not_break_roots_or_labeled_folders_saves(tmp_path):
+    """반대 방향 보존도 확인 — save_roots/save_labeled_folders가 corePath를
+    안 지우는지(D-020식 유실 버그 재발 방지, labeledFolders 쪽 테스트와 대칭)."""
+    registry_path = tmp_path / "ssot-roots.json"
+    rr.save_core_path({"path": "C:\\core"}, registry_path)
+    rr.save_roots([{"label": "root-a", "path": "C:\\root-a"}], registry_path)
+    rr.add_labeled_folder({"label": "folder-a", "path": "C:\\folder-a"}, registry_path)
+    assert rr.load_core_path(registry_path) == {"path": "C:\\core"}
+
+
+def test_save_core_path_leaves_no_tmp_file(tmp_path):
+    registry_path = tmp_path / "ssot-roots.json"
+    rr.save_core_path({"path": "C:\\core"}, registry_path)
+    leftovers = list(registry_path.parent.glob(registry_path.name + ".tmp*"))
+    assert leftovers == []
+
+
+def test_add_core_shortcut_appends_and_persists(tmp_path):
+    registry_path = tmp_path / "ssot-roots.json"
+    rr.add_core_shortcut({"name": "build", "path": "C:\\proj", "command": "npm run build"}, registry_path)
+    core = rr.load_core_path(registry_path)
+    assert [s["name"] for s in core["shortcuts"]] == ["build"]
+
+
+def test_add_core_shortcut_rejects_duplicate_name(tmp_path):
+    registry_path = tmp_path / "ssot-roots.json"
+    rr.add_core_shortcut({"name": "build", "command": "npm run build"}, registry_path)
+    try:
+        rr.add_core_shortcut({"name": "build", "command": "something else"}, registry_path)
+        raise AssertionError("should have raised")
+    except ValueError as e:
+        assert "build" in str(e)
+    assert len(rr.load_core_path(registry_path)["shortcuts"]) == 1
+
+
+def test_add_core_snippet_appends_and_persists(tmp_path):
+    registry_path = tmp_path / "ssot-roots.json"
+    rr.add_core_snippet({"name": "analyze", "prompt": "이 경로를 정밀 분석해줘"}, registry_path)
+    core = rr.load_core_path(registry_path)
+    assert [s["name"] for s in core["snippets"]] == ["analyze"]
+
+
+def test_add_core_snippet_rejects_duplicate_name(tmp_path):
+    registry_path = tmp_path / "ssot-roots.json"
+    rr.add_core_snippet({"name": "analyze", "prompt": "..."}, registry_path)
+    try:
+        rr.add_core_snippet({"name": "analyze", "prompt": "다른 문구"}, registry_path)
+        raise AssertionError("should have raised")
+    except ValueError as e:
+        assert "analyze" in str(e)
+    assert len(rr.load_core_path(registry_path)["snippets"]) == 1
+
+
+def test_core_shortcut_and_snippet_names_are_independent_namespaces(tmp_path):
+    """shortcut과 snippet은 같은 name을 각자 따로 가질 수 있다(성격이
+    다른 두 목록이라 충돌 검사를 안 섞는다는 설계 그대로)."""
+    registry_path = tmp_path / "ssot-roots.json"
+    rr.add_core_shortcut({"name": "same", "command": "echo hi"}, registry_path)
+    rr.add_core_snippet({"name": "same", "prompt": "..."}, registry_path)
+    core = rr.load_core_path(registry_path)
+    assert len(core["shortcuts"]) == 1
+    assert len(core["snippets"]) == 1

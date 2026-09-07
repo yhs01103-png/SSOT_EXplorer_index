@@ -59,6 +59,9 @@ WATCHER_LOG_PATH = SCRIPTS_DIR / "ssot_watcher_log.json"
 # --------------------------------------------------------- ssot_background_watchdog.py
 WATCHDOG_LOG_PATH = SCRIPTS_DIR / "ssot_watchdog_log.json"
 
+# ---------------------------------------------------- ssot_core_session_scheduler.py
+CORE_SESSION_SCHEDULER_LOG_PATH = SCRIPTS_DIR / "ssot_core_session_scheduler_log.json"
+
 # ------------------------------------------------------------- dev_console_server.py
 # 정적 자산 경로 — 런타임 로그와 성격은 다르지만("이 레이어에서만 선언"이라는
 # 본질은 같음). router_paths.py도 SSOT_Explorer/ 밑에 있어 dev_console_static/

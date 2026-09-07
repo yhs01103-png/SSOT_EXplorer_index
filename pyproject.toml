@@ -100,6 +100,7 @@ files = [
     "router_classifier.py",
     "router_embeddings.py",
     "router_keyword_registry.py",
+    "router_notify.py",
     "router_orchestrator.py",
     "router_paths.py",
     "router_proposals.py",
@@ -107,6 +108,7 @@ files = [
     "router_sync.py",
     "router_watcher.py",
     "ssot_background_watchdog.py",
+    "ssot_core_session_scheduler.py",
     "ssot_mcp_server.py",
 ]
 
@@ -127,6 +129,12 @@ ssot-mcp = "ssot_mcp_server:main"
 # GUI app and any Claude Code session. Works with only `core` deps; the
 # `notify` extra adds the toast notification (optional, degrades quietly).
 ssot-watchdog = "ssot_background_watchdog:main"
+# The core session scheduler (ssot_core_session_scheduler.py, 2026-09-07) —
+# same "no GUI/no Claude Code session required" contract as ssot-watchdog,
+# registered as a separate, more frequent (minutes, not daily) Task
+# Scheduler entry. Toast-gated (`notify` extra) — degrades to a no-op cycle
+# without it, same as the watchdog.
+ssot-core-session-scheduler = "ssot_core_session_scheduler:main"
 
 [tool.setuptools]
 # Flat modules, not a src/ssot_explorer/ package — main.py/router_*.py/
@@ -142,10 +150,12 @@ py-modules = [
     "main",
     "dev_console_server",
     "ssot_mcp_server",
+    "ssot_core_session_scheduler",
     "router_ai_judgment",
     "router_classifier",
     "router_embeddings",
     "router_keyword_registry",
+    "router_notify",
     "router_orchestrator",
     "router_proposals",
     "router_registry",

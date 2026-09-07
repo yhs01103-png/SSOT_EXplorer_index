@@ -22,6 +22,7 @@ import router_orchestrator
 import router_registry
 import router_sync
 import ssot_background_watchdog as watchdog
+import ssot_core_session_scheduler as core_scheduler
 
 
 def _registry(tmp_path):
@@ -378,3 +379,113 @@ def test_schedule_watchdog_custom_command_passed_through(monkeypatch):
     monkeypatch.setattr(watchdog, "install_scheduled_task", _fake_install)
     cli.main(["schedule-watchdog", "--yes", "--command", "python watchdog.py"])
     assert captured["command"] == ["python", "watchdog.py"]
+
+
+# ------------------------------------------------------------ schedule-core-session
+# schedule-watchdog 테스트 스위트(위)와 완전히 대칭 — 시간(--time) 대신
+# 간격(--interval-minutes)만 다르다.
+
+def test_schedule_core_session_rejects_non_windows(monkeypatch, capsys):
+    monkeypatch.setattr(cli.sys, "platform", "linux")
+    exit_code = cli.main(["schedule-core-session", "--yes"])
+    assert exit_code == 1
+    assert "Windows" in capsys.readouterr().err
+
+
+def test_schedule_core_session_yes_flag_installs_without_prompt(monkeypatch):
+    monkeypatch.setattr(cli.sys, "platform", "win32")
+    captured = {}
+
+    def _fake_install(task_name, interval_minutes, command):
+        captured["args"] = (task_name, interval_minutes, command)
+        return _FakeResult(returncode=0)
+
+    monkeypatch.setattr(core_scheduler, "install_scheduled_task", _fake_install)
+
+    def _explode(*a, **k):
+        raise AssertionError("--yes인데 input()이 호출됨")
+    monkeypatch.setattr("builtins.input", _explode)
+
+    exit_code = cli.main(["schedule-core-session", "--yes", "--task-name", "T", "--interval-minutes", "30"])
+    assert exit_code == 0
+    assert captured["args"] == ("T", 30, None)
+
+
+def test_schedule_core_session_noninteractive_without_yes_skips(monkeypatch, capsys):
+    monkeypatch.setattr(cli.sys, "platform", "win32")
+    monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+
+    def _explode(*a, **k):
+        raise AssertionError("확인 없이 install_scheduled_task가 호출됨")
+    monkeypatch.setattr(core_scheduler, "install_scheduled_task", _explode)
+
+    exit_code = cli.main(["schedule-core-session"])
+    assert exit_code == 1
+    assert "--yes" in capsys.readouterr().err
+
+
+def test_schedule_core_session_interactive_prompt_declined(monkeypatch, capsys):
+    monkeypatch.setattr(cli.sys, "platform", "win32")
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda prompt="": "n")
+
+    def _explode(*a, **k):
+        raise AssertionError("취소했는데 install_scheduled_task가 호출됨")
+    monkeypatch.setattr(core_scheduler, "install_scheduled_task", _explode)
+
+    exit_code = cli.main(["schedule-core-session"])
+    assert exit_code == 1
+    assert "취소됨" in capsys.readouterr().out
+
+
+def test_schedule_core_session_interactive_prompt_accepted(monkeypatch):
+    monkeypatch.setattr(cli.sys, "platform", "win32")
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda prompt="": "y")
+    monkeypatch.setattr(core_scheduler, "install_scheduled_task", lambda *a, **k: _FakeResult(returncode=0))
+
+    exit_code = cli.main(["schedule-core-session"])
+    assert exit_code == 0
+
+
+def test_schedule_core_session_reports_failure(monkeypatch, capsys):
+    monkeypatch.setattr(cli.sys, "platform", "win32")
+    monkeypatch.setattr(
+        core_scheduler, "install_scheduled_task",
+        lambda *a, **k: _FakeResult(returncode=1, stderr="ERROR: access denied"),
+    )
+    exit_code = cli.main(["schedule-core-session", "--yes"])
+    assert exit_code == 1
+    assert "access denied" in capsys.readouterr().err
+
+
+def test_schedule_core_session_uninstall_calls_uninstall_not_install(monkeypatch):
+    monkeypatch.setattr(cli.sys, "platform", "win32")
+    captured = {}
+
+    def _fake_uninstall(task_name):
+        captured["task_name"] = task_name
+        return _FakeResult(returncode=0)
+
+    def _explode(*a, **k):
+        raise AssertionError("--uninstall인데 install_scheduled_task가 호출됨")
+
+    monkeypatch.setattr(core_scheduler, "uninstall_scheduled_task", _fake_uninstall)
+    monkeypatch.setattr(core_scheduler, "install_scheduled_task", _explode)
+
+    exit_code = cli.main(["schedule-core-session", "--uninstall", "--yes", "--task-name", "T"])
+    assert exit_code == 0
+    assert captured["task_name"] == "T"
+
+
+def test_schedule_core_session_custom_command_passed_through(monkeypatch):
+    monkeypatch.setattr(cli.sys, "platform", "win32")
+    captured = {}
+
+    def _fake_install(task_name, interval_minutes, command):
+        captured["command"] = command
+        return _FakeResult(returncode=0)
+
+    monkeypatch.setattr(core_scheduler, "install_scheduled_task", _fake_install)
+    cli.main(["schedule-core-session", "--yes", "--command", "python sched.py"])
+    assert captured["command"] == ["python", "sched.py"]

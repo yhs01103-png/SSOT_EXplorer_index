@@ -204,6 +204,47 @@ REGISTRY_SCHEMA = {
                 },
             },
         },
+        # corePath — roots[]/labeledFolders[]와 달리 배열이 아니라 최상위
+        # 스칼라(object) 값 하나뿐(계층 판정이 필요 없는 단일 고정 앵커).
+        # shortcuts/snippets는 roots[].actions[]의 {trigger, policy,
+        # scriptPath, prompt} 모양을 일부러 재사용하지 않는다 — trigger는
+        # fnmatch로 changed_paths와 매칭하는 자동트리거 의미론이고 policy
+        # (auto/approve)는 사람이 수동으로 고르는 메뉴 항목엔 의미가 없다.
+        "corePath": {
+            "type": "object",
+            "additionalProperties": True,
+            "properties": {
+                "path": {"type": "string", "minLength": 1},
+                "registryPath": {"type": "string", "minLength": 1},
+                "shortcuts": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "required": ["name", "command"],
+                        "additionalProperties": True,
+                        "properties": {
+                            "name": {"type": "string", "minLength": 1},
+                            "path": {"type": "string"},
+                            "command": {"type": "string", "minLength": 1},
+                            "description": {"type": "string"},
+                        },
+                    },
+                },
+                "snippets": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "required": ["name", "prompt"],
+                        "additionalProperties": True,
+                        "properties": {
+                            "name": {"type": "string", "minLength": 1},
+                            "prompt": {"type": "string", "minLength": 1},
+                            "description": {"type": "string"},
+                        },
+                    },
+                },
+            },
+        },
     },
 }
 

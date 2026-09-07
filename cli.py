@@ -21,6 +21,9 @@ sync/register도 순수 함수가 됐으니 이제 서브커맨드로 하나로 
   ssot schedule-watchdog          워치독을 Windows 작업 스케줄러에 등록/해제
                                    (D-095 — 시스템 설정 변경이라 사람 확인 필요,
                                    sync의 손편집 확인과 동일한 흐름)
+  ssot schedule-core-session       코어 세션 스케줄러를 Windows 작업 스케줄러에
+                                   등록/해제(2026-09-07, schedule-watchdog과
+                                   동일한 확인 흐름 — /sc daily 대신 MINUTE)
 
 모든 명령은 사람이 읽는 출력이 기본이고, `--json`으로 기계가 읽는 JSON으로
 바꿀 수 있다(파이프라인/스크립트에서 쓰기 위함)."""
@@ -37,6 +40,7 @@ import router_proposals
 import router_registry
 import router_sync
 import ssot_background_watchdog as watchdog
+import ssot_core_session_scheduler as core_scheduler
 
 _NOISE_DIR_NAMES = {
     ".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build",
@@ -237,6 +241,47 @@ def _cmd_schedule_watchdog(args: argparse.Namespace) -> int:
     return 0
 
 
+# --------------------------------------------------------- schedule-core-session
+
+def _cmd_schedule_core_session(args: argparse.Namespace) -> int:
+    """schedule-watchdog(D-095)과 동일한 흐름 — 시스템 설정(작업 스케줄러)
+    변경이라 대화형이면 y/N, 비대화형이면 --yes 필수. `--time` 대신
+    `--interval-minutes`인 이유는 이 태스크가 "매일 한 번"이 아니라
+    "N분마다"라서(build_schtasks_command 참고)."""
+    if sys.platform != "win32":
+        print("작업 스케줄러 등록은 Windows 전용입니다(schtasks). 다른 OS는 cron 등으로 직접 등록하세요.", file=sys.stderr)
+        return 1
+
+    command = args.command.split() if args.command else None
+    if args.uninstall:
+        action_desc = f"작업 스케줄러에서 '{args.task_name}' 제거"
+    else:
+        resolved = command or core_scheduler.resolve_scheduler_command()
+        action_desc = (
+            f"작업 스케줄러에 '{args.task_name}' 등록 — {args.interval_minutes}분마다 실행: "
+            f"{' '.join(resolved)}"
+        )
+
+    if not args.yes:
+        if not sys.stdin.isatty():
+            print(f"{action_desc}\n(비대화형 세션이라 건너뜀 — --yes로 재실행)", file=sys.stderr)
+            return 1
+        answer = input(f"{action_desc}\n실행할까요? [y/N] ")
+        if answer.strip().lower() != "y":
+            print("취소됨.")
+            return 1
+
+    if args.uninstall:
+        result = core_scheduler.uninstall_scheduled_task(args.task_name)
+    else:
+        result = core_scheduler.install_scheduled_task(args.task_name, args.interval_minutes, command)
+    if result.returncode != 0:
+        print(f"실패(schtasks 종료코드 {result.returncode}):\n{result.stderr or result.stdout}", file=sys.stderr)
+        return 1
+    print(f"완료: {action_desc}")
+    return 0
+
+
 # ------------------------------------------------------------------------- list
 
 def _cmd_list(args: argparse.Namespace) -> int:
@@ -297,6 +342,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_schedule.add_argument("--uninstall", action="store_true", help="등록 대신 제거")
     p_schedule.add_argument("--yes", action="store_true", help="확인 없이 바로 실행(비대화형 자동화용)")
     p_schedule.set_defaults(func=_cmd_schedule_watchdog)
+
+    p_schedule_core = sub.add_parser(
+        "schedule-core-session", help="코어 세션 스케줄러를 Windows 작업 스케줄러에 등록/해제(2026-09-07)"
+    )
+    p_schedule_core.add_argument(
+        "--task-name", default=core_scheduler.DEFAULT_TASK_NAME, help="작업 스케줄러에 등록할 이름"
+    )
+    p_schedule_core.add_argument(
+        "--interval-minutes", type=int, default=core_scheduler.DEFAULT_INTERVAL_MINUTES,
+        help="몇 분마다 실행할지",
+    )
+    p_schedule_core.add_argument(
+        "--command", default=None,
+        help="직접 실행 명령 지정(생략 시 설치된 ssot-core-session-scheduler 또는 현재 인터프리터로 자동 판단)",
+    )
+    p_schedule_core.add_argument("--uninstall", action="store_true", help="등록 대신 제거")
+    p_schedule_core.add_argument("--yes", action="store_true", help="확인 없이 바로 실행(비대화형 자동화용)")
+    p_schedule_core.set_defaults(func=_cmd_schedule_core_session)
 
     p_list = sub.add_parser("list", help="등록된 루트 목록")
     p_list.add_argument("--registry", default=None, help="ssot-roots.json 경로(생략 시 기본 위치)")
