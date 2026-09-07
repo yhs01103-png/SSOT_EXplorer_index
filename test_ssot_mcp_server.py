@@ -832,6 +832,24 @@ def test_snippet_prompt_gated_when_developer_mode_off():
     assert result == mcp_srv._DEV_MODE_OFF["message"]
 
 
+def test_snippet_prompt_defaults_to_name_zero_when_called_without_argument():
+    """2026-09-08 — 인자 없이 `/ssot-explorer:snippet`만 호출해도(클라이언트가
+    required 스키마 보고 빈 채로 부르는 경우) "0"(메타/목록-확인 프로토콜
+    슬롯 관례)으로 동작해야 한다."""
+    _register_core_snippet("0", "메타 프로토콜 본문")
+    result = mcp_srv.snippet()
+    assert result == "메타 프로토콜 본문"
+
+
+def test_snippet_prompt_name_argument_is_not_required_in_mcp_schema():
+    """Prompt.from_function이 파이썬 기본값 유무로 required를 매기므로,
+    이 테스트가 깨지면 클라이언트가 다시 "Missing required argument"를
+    낸다는 뜻 — 기본값 제거 회귀를 여기서 잡는다."""
+    prompt = mcp_srv.server._prompt_manager.get_prompt("snippet")
+    name_arg = next(a for a in prompt.arguments if a.name == "name")
+    assert name_arg.required is False
+
+
 # -------------------------------------------------------------- completion
 
 def test_completion_handler_filters_shortcut_names_by_partial_value():

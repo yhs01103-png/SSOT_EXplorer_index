@@ -510,11 +510,20 @@ def shortcut(name: str) -> str:
     description="자주 쓰는 자연어 문구 중 하나를 골라 그대로 붙여넣는다",
 )
 @_dev_mode_gate(returns_str=True)
-def snippet(name: str) -> str:
+def snippet(name: str = "0") -> str:
     """corePath.snippets[]에서 name이 일치하는 항목을 찾아 저장된 prompt
     원문을 가공 없이 그대로 반환한다 — "복사 붙여넣기처럼" 쓰는 게 이
     기능의 핵심이라 shortcut과 달리 실행 지시 문장으로 감싸지 않는다.
-    일치하는 항목이 없으면 등록된 이름 목록을 안내한다."""
+    일치하는 항목이 없으면 등록된 이름 목록을 안내한다.
+
+    2026-09-08 — name 기본값 "0". Prompt.from_function이 파이썬 기본값
+    유무로 required를 매기므로(mcp/server/mcpserver/prompts/*.py), 기본값을
+    주면 클라이언트가 인자 없이 `/ssot-explorer:snippet`만 호출해도
+    "Missing required argument" 없이 통과해 name="0"으로 호출된다 — "0"이
+    관례상 메타/목록-확인 프로토콜 슬롯이라 인자 없는 호출의 기본 동작으로
+    자연스럽게 맞는다(등록 안 돼 있으면 기존처럼 이름 목록 안내로 우아하게
+    실패). shortcut()은 "이름 없이 호출"할 자연스러운 기본값이 없어 그대로
+    둠(요청 범위 밖이기도 함)."""
     snippets = _core_path_entry().get("snippets", [])
     entry = next((s for s in snippets if s.get("name") == name), None)
     if entry is None:
