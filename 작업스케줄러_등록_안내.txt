@@ -1,0 +1,69 @@
+SSOT_Explorer — 코어 세션 스케줄러 작업 스케줄러 실제 등록 안내
+작성: 2026-09-08 (D-109)
+
+=== 왜 이 파일이 필요한가 ===
+ssot_core_session_scheduler.py / router_notify.py / ssot_mcp_server.py의
+/shortcut·/snippet / SessionStart 훅 corePath 확장 — 코드와 테스트(541개,
+전체 통과)는 전부 완료돼 커밋(6251f78, "feat: D-109 ...")까지 끝났다.
+남은 건 딱 하나 — Windows 작업 스케줄러에 실제 태스크를 등록하는 것뿐인데,
+이건 컴퓨터에 실제로 남는 시스템 설정 변경이라 Claude Code의 자동모드
+권한 분류기가 자동 실행을 막았다(schedule-watchdog 때 D-095에서도 같은
+이유로 사람 확인을 거치게 설계했던 것과 동일한 성격). 그래서 사람이 직접
+아래 명령을 실행해야 한다.
+
+=== 사전 확인 (이미 완료됨, 참고만) ===
+- win11toast 설치 완료: `pip install -e ".[notify]"`로 확인, import 정상.
+- 콘솔 스크립트 등록 확인: `ssot-core-session-scheduler.exe`가
+  C:\Users\yhs01\AppData\Local\Programs\Python\Python314\Scripts\ 밑에 있음
+  (PATH에 잡혀 있어 `ssot-core-session-scheduler` 명령으로 바로 실행 가능).
+- claude.exe 위치 확인: C:\Users\yhs01\.local\bin\claude.exe
+  (User PATH에만 있고 Machine PATH엔 없음 — 그래서 스케줄러 코드가
+  bare "claude" 대신 shutil.which로 구한 절대경로를 씀, D-088과 같은
+  클래스의 문제 예방).
+- corePath 레지스트리 등록 완료: path/registryPath 둘 다
+  C:\Users\yhs01\OneDrive\Desktop\SSOT\SSOT_Coding_File\Plug_In_Global 기준.
+
+=== 1단계 — 짧은 간격(2분)으로 먼저 등록해서 실제로 도는지 확인 ===
+PowerShell 또는 cmd에서:
+
+    cd "C:\Users\yhs01\OneDrive\Desktop\SSOT\SSOT_Coding_File\Plug_In_Global\SSOT_Explorer"
+    python -m cli schedule-core-session --interval-minutes 2 --yes
+
+성공하면 "완료: 작업 스케줄러에 'SSOT_Core_Session_Scheduler' 등록 —
+2분마다 실행: ..." 같은 메시지가 뜬다.
+
+=== 2단계 — 실제로 도는지 확인 (최소 1~2 주기, 2~4분 대기) ===
+(a) 토스트가 실제로 뜨는지 — 화면 우측 하단 알림 확인.
+    "SSOT_Explorer — Core 세션을 열까요?" + [열기]/[닫기] 버튼.
+(b) [열기]를 눌러서 corePath(Plug_In_Global)에서 새 콘솔 창에 claude가
+    실제로 열리는지 확인.
+(c) 아무것도 안 누르고 5분 넘게 방치했을 때 그냥 사라지는지(=비용 0)
+    확인 — 이 경우 창이 새로 안 열려야 정상.
+(d) 실행 로그 확인:
+    C:\Users\yhs01\.claude\scripts\ssot_core_session_scheduler_log.json
+    매 주기마다 {"answer": "yes"|"no"|"timeout", "sessionOpened": true/false,
+    "error": null 또는 에러문자열} 항목이 하나씩 쌓여야 한다.
+
+    스케줄러 태스크 자체가 정상 등록/실행됐는지 직접 조회하려면:
+    schtasks /query /tn SSOT_Core_Session_Scheduler /v /fo list
+
+=== 3단계 — 확인되면 실제 운영 간격(60분)으로 전환 ===
+/f(force)로 덮어쓰므로 재등록은 안전(기존 태스크가 있으면 그냥 갱신됨):
+
+    python -m cli schedule-core-session --interval-minutes 60 --yes
+
+=== 되돌리기(제거) ===
+    python -m cli schedule-core-session --uninstall --yes
+
+=== 참고 — 이미 있는 태스크 3개(워치독, 이번 작업과 무관, 정리 안 된 채로 존재) ===
+SSOT-ExplorerWatchdogDaily / SSOT_Background_Watchdog_Daily /
+SSOT_Explorer_Watchdog — 셋 다 같은 일(D-088 워치독, 매일 09:00)을 하는
+중복 등록(세 라운드에 걸쳐 따로 등록된 뒤 정리가 안 된 상태). 이번
+코어 세션 스케줄러(SSOT_Core_Session_Scheduler)와는 이름도 역할도 다른
+별개 태스크라 서로 안 건드리지만, 워치독 쪽 3개 중복은 언젠가 정리
+대상으로 남아있다는 점만 참고.
+
+=== 완료 후 할 일 ===
+이 파일 상단에 "등록 완료: YYYY-MM-DD, 간격 N분"을 추가하고,
+SSOT_EXP_설계도\SSOT_Explorer_실행규격서.md [7]-6번 항목의
+"이 문서 갱신 시점까지 실제 schtasks 등록은 아직 안 됨" 문구를 갱신할 것.
