@@ -346,17 +346,31 @@ def read_ssot_label_marker(readme_path: Path) -> str | None:
 
 # --------------------------------------------------------------- corePath
 # roots[]/labeledFolders[]와 달리 계층 판정(prefix-match)이 필요 없는 단일
-# 고정 앵커 하나뿐이라 배열이 아니라 최상위 스칼라(object) 값이다. 위험
-# 프로필이 roots/labeledFolders보다 developerMode(단일 소유자가 드물게
-# 고치는 UI 토글, router_proposals.is_developer_mode/set_developer_mode)에
-# 훨씬 가까워서 OCC(해시 비교 충돌감지)는 일부러 안 한다 — 필요해지면
-# save_roots와 같은 패턴으로 승격 가능(H-009식 "재현 후 대응").
+# 고정 앵커 하나뿐이라 배열이 아니라 최상위 스칼라(object) 값이다.
+#
+# 2026-09-08 — 처음엔(D-109) "위험 프로필이 developerMode에 더 가깝다"고
+# 보고 OCC를 일부러 뺐었다("필요해지면 save_roots와 같은 패턴으로 승격
+# 가능", H-009식 "재현 후 대응"). 정밀분석 중 corePath에도 GUI(management_
+# panel.py)와 MCP 양쪽이 쓸 수 있는 append 지점(shortcuts/snippets)이 생겼고,
+# 두 프로세스가 거의 동시에 각자 다른 항목을 등록하면 나중에 쓴 쪽이 먼저
+# 쓴 쪽의 등록을 통째로 덮어써 조용히 사라지는 걸 직접 재현 확인 —
+# 예고된 대로 save_roots/save_labeled_folders/save_pending_actions와 동일한
+# _last_known_hash 기반 OCC로 승격한다. add_core_shortcut/add_core_snippet은
+# append_pending_action(D-096)과 동일 이유로 충돌 시 재시도(append는 항상
+# 재시도 안전)한다.
 def load_core_path(registry_path: Path) -> dict | None:
+    key = str(registry_path)
     if not registry_path.exists():
+        _last_known_hash[key] = ""
         return None
     try:
-        data = json.loads(registry_path.read_text(encoding="utf-8-sig"))
-    except (OSError, json.JSONDecodeError):
+        raw = registry_path.read_bytes()
+    except OSError:
+        return None
+    _last_known_hash[key] = _hash_bytes(raw)
+    try:
+        data = json.loads(raw.decode("utf-8-sig"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
         return None
     return data.get("corePath")
 
@@ -364,7 +378,17 @@ def load_core_path(registry_path: Path) -> dict | None:
 def save_core_path(entry: dict, registry_path: Path) -> None:
     """corePath 필드만 갱신 — roots/sharedDocs/relations/labeledFolders 등
     나머지는 기존 파일에서 그대로 보존(save_labeled_folders와 동일한 병합
-    저장 원칙). set_developer_mode와 마찬가지로 OCC 검사는 생략."""
+    저장 원칙). save_roots와 동일한 _last_known_hash 기반 OCC(2026-09-08
+    승격, 위 섹션 코멘트 참고)."""
+    key = str(registry_path)
+    current = _current_hash(registry_path)
+    last = _last_known_hash.get(key, "")
+    if last and current != last:
+        raise RegistryConflictError(
+            "레지스트리가 마지막으로 읽은 이후 다른 곳에서 바뀌었습니다. "
+            "덮어쓰지 않고 중단합니다 — 새로고침 후 다시 시도하세요."
+        )
+
     payload: dict = {}
     if registry_path.exists():
         try:
@@ -372,29 +396,78 @@ def save_core_path(entry: dict, registry_path: Path) -> None:
         except (OSError, json.JSONDecodeError):
             payload = {}
     payload["corePath"] = entry
-    router_proposals.atomic_write_json(registry_path, payload)
+    raw = router_proposals.atomic_write_json(registry_path, payload)
+    _last_known_hash[key] = _hash_bytes(raw)
+
+
+_CORE_PATH_MAX_RETRIES = 5  # add_pending_action(D-096)과 동일 상수값 — append 재시도 횟수
+
+
+# Windows 경로에 구조적으로 있을 수 없는 문자 — cmd.exe 명령 인젝션
+# 실측 재현(ssot_core_session_scheduler._open_core_session, 2026-09-08)의
+# 근본 원인이었다. `_open_core_session`이 cwd= 파라미터로 바뀌어 실행
+# 시점 벡터는 이미 구조적으로 막혔지만, 애초에 유효한 경로가 아닌 값을
+# 저장하지 못하게 막는 게 방어선 하나를 더 두는 것 — 콜론/역슬래시/슬래시는
+# 드라이브 문자·구분자로 정상 사용되므로 제외.
+_INVALID_PATH_CHARS = '"<>|?*'
+
+
+def set_core_path_anchor(path: str, registry_path: Path) -> None:
+    """corePath.path(앵커)만 갱신 — shortcuts/snippets 등 나머지는 보존.
+    add_pending_action과 동일하게 충돌 시 최신 상태를 다시 읽어 재시도한다
+    (덮어쓰는 필드가 하나뿐이라 재시도가 항상 안전 — 다른 프로세스가 그 사이
+    shortcuts/snippets를 바꿨어도 최신 core를 다시 읽으므로 안 날아간다)."""
+    invalid = [c for c in _INVALID_PATH_CHARS if c in path]
+    if invalid:
+        raise ValueError(f"경로에 쓸 수 없는 문자가 있습니다: {' '.join(invalid)}")
+    for attempt in range(_CORE_PATH_MAX_RETRIES):
+        core = load_core_path(registry_path) or {}
+        core["path"] = path
+        try:
+            save_core_path(core, registry_path)
+            return
+        except RegistryConflictError:
+            if attempt == _CORE_PATH_MAX_RETRIES - 1:
+                raise
+    raise AssertionError("unreachable")  # pragma: no cover
 
 
 def add_core_shortcut(entry: dict, registry_path: Path) -> None:
-    """add_labeled_folder와 동일한 계약 — 같은 name이 이미 있으면 ValueError."""
-    core = load_core_path(registry_path) or {}
-    shortcuts = core.setdefault("shortcuts", [])
-    if any(s["name"] == entry["name"] for s in shortcuts):
-        raise ValueError(f"shortcut name '{entry['name']}'은(는) 이미 등록돼 있습니다.")
-    shortcuts.append(entry)
-    save_core_path(core, registry_path)
+    """add_labeled_folder와 동일한 계약 — 같은 name이 이미 있으면 ValueError.
+    add_pending_action(D-096)과 동일하게 OCC 충돌 시 최신 상태를 다시 읽어
+    재시도한다(append라 재시도 항상 안전)."""
+    for attempt in range(_CORE_PATH_MAX_RETRIES):
+        core = load_core_path(registry_path) or {}
+        shortcuts = core.setdefault("shortcuts", [])
+        if any(s["name"] == entry["name"] for s in shortcuts):
+            raise ValueError(f"shortcut name '{entry['name']}'은(는) 이미 등록돼 있습니다.")
+        shortcuts.append(entry)
+        try:
+            save_core_path(core, registry_path)
+            return
+        except RegistryConflictError:
+            if attempt == _CORE_PATH_MAX_RETRIES - 1:
+                raise
+    raise AssertionError("unreachable")  # pragma: no cover
 
 
 def add_core_snippet(entry: dict, registry_path: Path) -> None:
     """add_core_shortcut과 동일한 계약(별도 name 네임스페이스 — shortcut과
     snippet은 같은 이름을 각자 따로 가질 수 있다, 성격이 다른 두 목록이라
-    충돌 검사도 섞지 않는다)."""
-    core = load_core_path(registry_path) or {}
-    snippets = core.setdefault("snippets", [])
-    if any(s["name"] == entry["name"] for s in snippets):
-        raise ValueError(f"snippet name '{entry['name']}'은(는) 이미 등록돼 있습니다.")
-    snippets.append(entry)
-    save_core_path(core, registry_path)
+    충돌 검사도 섞지 않는다). 재시도 정책도 add_core_shortcut과 동일."""
+    for attempt in range(_CORE_PATH_MAX_RETRIES):
+        core = load_core_path(registry_path) or {}
+        snippets = core.setdefault("snippets", [])
+        if any(s["name"] == entry["name"] for s in snippets):
+            raise ValueError(f"snippet name '{entry['name']}'은(는) 이미 등록돼 있습니다.")
+        snippets.append(entry)
+        try:
+            save_core_path(core, registry_path)
+            return
+        except RegistryConflictError:
+            if attempt == _CORE_PATH_MAX_RETRIES - 1:
+                raise
+    raise AssertionError("unreachable")  # pragma: no cover
 
 
 # ------------------------------------------------------------- 대기 큐(D-087)

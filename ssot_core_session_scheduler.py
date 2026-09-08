@@ -136,9 +136,16 @@ def _open_core_session(core_path: str) -> None:
     `claude`를 bare 이름이 아니라 절대경로로 박는다 — 작업 스케줄러가 띄운
     프로세스는 대화형 셸의 PATH를 그대로 물려받는다는 보장이 없다(D-088의
     bare `python` 실패와 같은 클래스 문제, claude.exe는 Machine PATH가
-    아니라 User PATH에만 있는 것도 확인됨)."""
+    아니라 User PATH에만 있는 것도 확인됨).
+
+    2026-09-08 — `core_path`를 cmd 문자열에 f-string으로 끼워넣지 않는다
+    (이전엔 `f'cd /d "{core_path}" && ...'`였음 — `corePath.path`에
+    `"` 한 글자만 섞여 있어도 뒤에 임의 명령을 이어붙일 수 있는 명령
+    인젝션이었다, 실측 재현 확인). `cwd=core_path`는 CreateProcess의
+    lpCurrentDirectory 파라미터로 전달돼 셸 파싱을 거치지 않으므로 벡터
+    자체가 사라진다 — 알려진 위험문자를 걸러내는 방식이 아니라 구조적 제거."""
     claude_path = _resolve_claude_path()
-    subprocess.Popen(["cmd.exe", "/K", f'cd /d "{core_path}" && "{claude_path}"'])
+    subprocess.Popen(["cmd.exe", "/K", claude_path], cwd=core_path)
 
 
 def main() -> None:

@@ -311,9 +311,11 @@ class ManagementPanel(QWidget):
         if not path:
             QMessageBox.warning(self, "저장 실패", "path는 필수입니다.")
             return
-        core = _load_core_path() or {}
-        core["path"] = path
-        router_registry.save_core_path(core, REGISTRY_PATH)
+        try:
+            router_registry.set_core_path_anchor(path, REGISTRY_PATH)
+        except (ValueError, router_registry.RegistryConflictError) as exc:
+            QMessageBox.warning(self, "저장 실패", str(exc))
+            return
         self.anchor_path_input.clear()
         self.refresh()
 
@@ -332,7 +334,7 @@ class ManagementPanel(QWidget):
             entry["description"] = description
         try:
             router_registry.add_core_shortcut(entry, REGISTRY_PATH)
-        except ValueError as exc:
+        except (ValueError, router_registry.RegistryConflictError) as exc:
             QMessageBox.warning(self, "등록 실패", str(exc))
             return
         self.shortcut_name_input.clear()
@@ -353,7 +355,7 @@ class ManagementPanel(QWidget):
             entry["description"] = description
         try:
             router_registry.add_core_snippet(entry, REGISTRY_PATH)
-        except ValueError as exc:
+        except (ValueError, router_registry.RegistryConflictError) as exc:
             QMessageBox.warning(self, "등록 실패", str(exc))
             return
         self.snippet_name_input.clear()

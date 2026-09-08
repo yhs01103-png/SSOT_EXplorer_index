@@ -56,6 +56,30 @@ def test_resolve_claude_path_falls_back_to_bare_name(monkeypatch):
     assert sched._resolve_claude_path() == "claude"
 
 
+# --------------------------------------------------------------- _open_core_session
+
+def test_open_core_session_passes_core_path_via_cwd_not_command_string(monkeypatch):
+    """2026-09-08 — 회귀 방지. core_path를 cmd 문자열에 f-string으로
+    끼워넣던 예전 코드는 `"`가 섞인 값으로 임의 명령을 이어붙일 수 있었다
+    (실측 재현 확인). cwd= 파라미터로 넘기면 셸 파싱을 안 거치므로, Popen에
+    전달되는 명령 리스트 자체에 core_path 문자열이 아예 안 나타나야 한다."""
+    monkeypatch.setattr(sched, "_resolve_claude_path", lambda: "claude")
+    captured = {}
+
+    def fake_popen(args, **kwargs):
+        captured["args"] = args
+        captured["kwargs"] = kwargs
+
+    monkeypatch.setattr(sched.subprocess, "Popen", fake_popen)
+
+    malicious_core_path = 'C:\\proj" & calc.exe & "'
+    sched._open_core_session(malicious_core_path)
+
+    assert captured["kwargs"]["cwd"] == malicious_core_path
+    assert all(malicious_core_path not in str(a) for a in captured["args"])
+    assert captured["args"] == ["cmd.exe", "/K", "claude"]
+
+
 # -------------------------------------------------------------------- main() 분기
 
 def test_main_logs_no_core_path_when_registry_has_none(tmp_path, monkeypatch):

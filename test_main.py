@@ -618,6 +618,20 @@ def test_management_panel_save_anchor_requires_path(isolated_registry, isolated_
     assert "미등록" in panel.core_path_view.toPlainText()  # 아무것도 저장 안 됐어야 함
 
 
+def test_management_panel_save_anchor_rejects_injection_characters(isolated_registry, isolated_qsettings, monkeypatch):
+    """2026-09-08 — corePath.path→cmd.exe 명령 인젝션 실측 재현(정밀분석)의
+    저장 시점 방어선. GUI 폼에서 위험문자가 든 값을 넣으면 등록 자체가
+    막혀야 한다(실행 시점 cwd= 방어와 별개의 두 번째 방어선)."""
+    m.save_roots([{"label": "a", "path": "C:\\a"}])
+    shown = []
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: shown.append(a)))
+    panel = m.ManagementPanel()
+    panel.anchor_path_input.setText('C:\\proj" & calc.exe & "')
+    panel.save_anchor()
+    assert shown
+    assert "미등록" in panel.core_path_view.toPlainText()
+
+
 def test_management_panel_save_anchor_preserves_existing_shortcuts(isolated_registry, isolated_qsettings):
     """save_core_path는 corePath 필드 전체를 통째로 교체하는 계약이라(D-109
     router_registry.py 주석), 앵커만 저장하다가 이미 등록된 shortcuts를

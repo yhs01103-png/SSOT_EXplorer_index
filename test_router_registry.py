@@ -602,3 +602,94 @@ def test_core_shortcut_and_snippet_names_are_independent_namespaces(tmp_path):
     core = rr.load_core_path(registry_path)
     assert len(core["shortcuts"]) == 1
     assert len(core["snippets"]) == 1
+
+
+# ------------------------------------- 2026-09-08: corePath OCC 승격(정밀분석 발견)
+
+def test_add_core_shortcut_retry_preserves_concurrent_writers_entry(tmp_path, monkeypatch):
+    """OCC 승격 전엔 이 시나리오에서 실제로 데이터 유실이 재현됐다(정밀분석
+    중 실측 — load_core_path를 두 번 불러 같은 스냅샷을 만든 뒤 순서대로
+    save_core_path하면 나중 쓰기가 먼저 쓴 걸 통째로 덮었다). 여기서는
+    B가 저장하려는 바로 그 순간 A가 끼어들어 먼저 실제로 저장을 끝내는
+    상황을 강제 재현한 뒤 RegistryConflictError를 내서 재시도를 유도한다
+    — 재시도가 A의 최신 상태를 다시 읽어와야 둘 다 살아남는다."""
+    registry_path = tmp_path / "ssot-roots.json"
+    rr.save_core_path({"path": "C:\\core"}, registry_path)
+
+    real_save = rr.save_core_path
+    calls = {"n": 0}
+
+    def _interleaved_save(entry, path):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            # B가 저장하려는 그 순간, A가 끼어들어 먼저 실제로 저장을 끝낸다.
+            real_save({"path": "C:\\core", "shortcuts": [{"name": "from_A", "command": "echo A"}]}, path)
+            raise rr.RegistryConflictError("simulated concurrent write")
+        return real_save(entry, path)
+
+    monkeypatch.setattr(rr, "save_core_path", _interleaved_save)
+
+    rr.add_core_shortcut({"name": "from_B", "command": "echo B"}, registry_path)
+
+    names = {s["name"] for s in rr.load_core_path(registry_path)["shortcuts"]}
+    assert names == {"from_A", "from_B"}
+
+
+def test_add_core_snippet_retries_after_conflict_then_succeeds(tmp_path, monkeypatch):
+    registry_path = tmp_path / "ssot-roots.json"
+    rr.save_core_path({"path": "C:\\core"}, registry_path)
+
+    real_save = rr.save_core_path
+    calls = {"n": 0}
+
+    def _flaky_save(entry, path):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise rr.RegistryConflictError("simulated conflict")
+        return real_save(entry, path)
+
+    monkeypatch.setattr(rr, "save_core_path", _flaky_save)
+
+    rr.add_core_snippet({"name": "analyze", "prompt": "..."}, registry_path)
+    assert calls["n"] == 2  # 1번째 충돌 → 재시도로 2번째 성공
+    assert [s["name"] for s in rr.load_core_path(registry_path)["snippets"]] == ["analyze"]
+
+
+def test_add_core_shortcut_raises_after_exhausting_retries(tmp_path, monkeypatch):
+    registry_path = tmp_path / "ssot-roots.json"
+    rr.save_core_path({"path": "C:\\core"}, registry_path)
+
+    def _always_conflict(entry, path):
+        raise rr.RegistryConflictError("persistent conflict")
+
+    monkeypatch.setattr(rr, "save_core_path", _always_conflict)
+
+    with pytest.raises(rr.RegistryConflictError):
+        rr.add_core_shortcut({"name": "build", "command": "echo hi"}, registry_path)
+    assert rr.load_core_path(registry_path).get("shortcuts", []) == []
+
+
+def test_set_core_path_anchor_updates_path_and_preserves_shortcuts(tmp_path):
+    registry_path = tmp_path / "ssot-roots.json"
+    rr.add_core_shortcut({"name": "build", "command": "npm run build"}, registry_path)
+    rr.set_core_path_anchor("C:\\new-core", registry_path)
+    core = rr.load_core_path(registry_path)
+    assert core["path"] == "C:\\new-core"
+    assert [s["name"] for s in core["shortcuts"]] == ["build"]
+
+
+def test_set_core_path_anchor_rejects_invalid_characters(tmp_path):
+    """cmd.exe 인젝션 실측 재현(ssot_core_session_scheduler._open_core_session)의
+    근본 원인이 corePath.path에 `"` 등 셸 특수문자가 그대로 저장될 수
+    있었던 것 — 실행 시점 방어(cwd=)와 별개로 저장 시점에도 막는다."""
+    registry_path = tmp_path / "ssot-roots.json"
+    for bad in ['C:\\proj" & calc.exe & "', "C:\\a<b", "C:\\a>b", "C:\\a|b", "C:\\a?b", "C:\\a*b"]:
+        with pytest.raises(ValueError):
+            rr.set_core_path_anchor(bad, registry_path)
+    assert rr.load_core_path(registry_path) is None  # 전부 거부됐으니 아무것도 안 남음
+
+
+def test_set_core_path_anchor_allows_normal_windows_path(tmp_path):
+    registry_path = tmp_path / "ssot-roots.json"
+    rr.set_core_path_anchor("C:\\Users\\me\\project", registry_path)
+    assert rr.load_core_path(registry_path)["path"] == "C:\\Users\\me\\project"
