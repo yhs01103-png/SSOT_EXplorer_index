@@ -331,14 +331,38 @@ def test_load_watchdog_log_empty_when_missing_file(tmp_path):
     assert watchdog.load_watchdog_log(tmp_path / "no-such-file.json") == []
 
 
-# ------------------------------------- 하위 폴더 README 추적(2026-09-04, D-0XX)
+# ------------------------------------- 하위 폴더 README 추적(2026-09-04, D-0XX → D-114 선언형)
+# D-114 — 전수 재귀 스캔 폐지. 루트 README의 SSOT-TRACK 블록에 선언된 하위
+# 폴더만 추적한다(선언 없는 폴더는 README가 없어도 큐잉 안 함).
+
+def _root_readme(*declared: str) -> str:
+    lines = ["<!-- SSOT-LABEL: a -->", "", rr.TRACK_START]
+    lines += [f"- `{d}`" for d in declared]
+    lines += [rr.TRACK_END, ""]
+    return "\n".join(lines)
+
+
+def test_scan_and_queue_ignores_undeclared_subfolder(tmp_path, monkeypatch):
+    monkeypatch.setattr(rr, "FOLDER_SNAPSHOT_PATH", tmp_path / "snapshots.json")
+    root = tmp_path / "root"
+    (root / "sub").mkdir(parents=True)
+    (root / "README.md").write_text(_root_readme(), encoding="utf-8")
+    registry_path = tmp_path / "ssot-roots.json"
+    rr.add_root({"label": "a", "path": str(root)}, registry_path)
+
+    watchdog.scan_and_queue(registry_path)
+
+    pending = rr.load_pending_actions(registry_path)
+    assert [p for p in pending if p["targetType"] == "subfolder"] == []
+
 
 def test_scan_and_queue_flags_subfolder_missing_readme(tmp_path, monkeypatch):
     snapshot_path = tmp_path / "snapshots.json"
     monkeypatch.setattr(rr, "FOLDER_SNAPSHOT_PATH", snapshot_path)
     root = tmp_path / "root"
     (root / "sub").mkdir(parents=True)
-    (root / "README.md").write_text("<!-- SSOT-LABEL: a -->\n", encoding="utf-8")
+    (root / "other").mkdir()
+    (root / "README.md").write_text(_root_readme("sub"), encoding="utf-8")
     registry_path = tmp_path / "ssot-roots.json"
     rr.add_root({"label": "a", "path": str(root)}, registry_path)
 
@@ -352,13 +376,30 @@ def test_scan_and_queue_flags_subfolder_missing_readme(tmp_path, monkeypatch):
     assert any("sub" in n for n in notices)
 
 
+def test_scan_and_queue_flags_declared_subfolder_missing_path(tmp_path, monkeypatch):
+    monkeypatch.setattr(rr, "FOLDER_SNAPSHOT_PATH", tmp_path / "snapshots.json")
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "README.md").write_text(_root_readme("renamed_away"), encoding="utf-8")
+    registry_path = tmp_path / "ssot-roots.json"
+    rr.add_root({"label": "a", "path": str(root)}, registry_path)
+
+    watchdog.scan_and_queue(registry_path)
+
+    pending = rr.load_pending_actions(registry_path)
+    subfolder_actions = [p for p in pending if p["targetType"] == "subfolder"]
+    assert len(subfolder_actions) == 1
+    assert subfolder_actions[0]["targetLabel"] == "a:renamed_away"
+    assert subfolder_actions[0]["actionType"] == "fix_path"
+
+
 def test_scan_and_queue_flags_subfolder_readme_deleted(tmp_path, monkeypatch):
     snapshot_path = tmp_path / "snapshots.json"
     monkeypatch.setattr(rr, "FOLDER_SNAPSHOT_PATH", snapshot_path)
     root = tmp_path / "root"
     (root / "sub").mkdir(parents=True)
     (root / "sub" / "README.md").write_text("x", encoding="utf-8")
-    (root / "README.md").write_text("<!-- SSOT-LABEL: a -->\n", encoding="utf-8")
+    (root / "README.md").write_text(_root_readme("sub"), encoding="utf-8")
     registry_path = tmp_path / "ssot-roots.json"
     rr.add_root({"label": "a", "path": str(root)}, registry_path)
 
@@ -383,7 +424,7 @@ def test_scan_and_queue_subfolder_with_readme_queues_nothing(tmp_path, monkeypat
     root = tmp_path / "root"
     (root / "sub").mkdir(parents=True)
     (root / "sub" / "README.md").write_text("x", encoding="utf-8")
-    (root / "README.md").write_text("<!-- SSOT-LABEL: a -->\n", encoding="utf-8")
+    (root / "README.md").write_text(_root_readme("sub"), encoding="utf-8")
     registry_path = tmp_path / "ssot-roots.json"
     rr.add_root({"label": "a", "path": str(root)}, registry_path)
 
@@ -397,12 +438,14 @@ def test_scan_and_queue_updates_snapshot_after_scan(tmp_path, monkeypatch):
     monkeypatch.setattr(rr, "FOLDER_SNAPSHOT_PATH", snapshot_path)
     root = tmp_path / "root"
     (root / "sub").mkdir(parents=True)
-    (root / "README.md").write_text("<!-- SSOT-LABEL: a -->\n", encoding="utf-8")
+    (root / "undeclared").mkdir()
+    (root / "README.md").write_text(_root_readme("sub"), encoding="utf-8")
     registry_path = tmp_path / "ssot-roots.json"
     rr.add_root({"label": "a", "path": str(root)}, registry_path)
 
     watchdog.scan_and_queue(registry_path)
 
+    # 선언된 폴더만 스냅샷에 남는다(undeclared 없음)
     assert rr.load_folder_snapshot("a", snapshot_path) == {"sub": False}
 
 

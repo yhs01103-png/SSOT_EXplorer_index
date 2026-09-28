@@ -635,6 +635,39 @@ def scan_subfolder_readmes(root_path: Path) -> dict[str, bool]:
     return result
 
 
+# D-114(2026-09-28) — 하위 폴더 추적을 전수 재귀 스캔에서 "루트 README 선언"
+# 으로 전환. 전수 스캔은 중첩 루트끼리 같은 폴더를 2~3중으로 큐잉하고
+# (SSOT_Coding_File ⊃ flutter_App ⊃ Lazzy), android/ios 같은 플랫폼 폴더까지
+# 잡아 대기 큐가 2,357건·하루 +29로 불어났다. 이제 루트 README의 아래 블록에
+# 적힌 폴더(루트 기준 상대경로)만 워치독이 본다 — 무엇을 추적할지는 앱이 아니라
+# README(사람)가 정한다.
+TRACK_START = "<!-- SSOT-TRACK:START -->"
+TRACK_END = "<!-- SSOT-TRACK:END -->"
+
+
+def read_tracked_subfolders(readme_path: Path) -> list[str]:
+    """README의 SSOT-TRACK 블록에서 `- 경로` 줄만 읽어 루트 기준 상대경로
+    목록을 돌려준다. 백틱은 벗기고, 경로 뒤 ` — 설명`은 무시한다. 블록이나
+    파일이 없으면 빈 목록(= 하위 폴더 추적 안 함)."""
+    try:
+        text = readme_path.read_text(encoding="utf-8-sig")
+    except OSError:
+        return []
+    start = text.find(TRACK_START)
+    end = text.find(TRACK_END, start + 1)
+    if start < 0 or end < 0:
+        return []
+    result: list[str] = []
+    for line in text[start + len(TRACK_START):end].splitlines():
+        line = line.strip()
+        if not line.startswith("- "):
+            continue
+        entry = line[2:].split(" — ")[0].strip().strip("`").strip()
+        if entry:
+            result.append(str(Path(entry)))
+    return result
+
+
 def load_folder_snapshot(root_label: str, snapshot_path: Path | None = None) -> dict[str, bool]:
     """이전 스캔 시점의 {상대경로: README 존재여부}를 읽는다 — 아직 한
     번도 스냅샷을 안 찍었으면(신규 등록 직후 실패 등) 빈 dict."""

@@ -492,6 +492,28 @@ def test_scan_subfolder_readmes_missing_root_returns_empty(tmp_path):
     assert rr.scan_subfolder_readmes(tmp_path / "no-such-root") == {}
 
 
+# D-114 — 루트 README의 SSOT-TRACK 선언 블록 파싱
+def test_read_tracked_subfolders_parses_declared_block(tmp_path):
+    readme = tmp_path / "README.md"
+    readme.write_text(
+        "# x\n- `ignored_outside_block`\n"
+        f"{rr.TRACK_START}\n- `flutter_App\\poker_app` — 대표작\n- Local_APP/JudgeCal_Athe\n\n"
+        f"설명 줄은 무시\n{rr.TRACK_END}\n",
+        encoding="utf-8",
+    )
+    assert rr.read_tracked_subfolders(readme) == [
+        str(Path("flutter_App/poker_app")),
+        str(Path("Local_APP/JudgeCal_Athe")),
+    ]
+
+
+def test_read_tracked_subfolders_empty_without_block_or_file(tmp_path):
+    readme = tmp_path / "README.md"
+    readme.write_text("# no block\n- `sub`\n", encoding="utf-8")
+    assert rr.read_tracked_subfolders(readme) == []
+    assert rr.read_tracked_subfolders(tmp_path / "missing.md") == []
+
+
 def test_folder_snapshot_round_trip(tmp_path):
     snapshot_path = tmp_path / "snapshots.json"
     rr.save_folder_snapshot("a", {"sub": True}, snapshot_path)

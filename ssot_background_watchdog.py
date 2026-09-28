@@ -39,6 +39,14 @@ scan_subfolder_readmes()`로 매 스캔마다 "README 없는 폴더"/"등록 시
 스트리 본체와 별개 파일)에 저장되는 이전 스캔 스냅샷 — 잦은 mtime 변경은
 의도적으로 무시(노이즈), 존재/삭제 여부만 본다.
 
+**(D-114, 2026-09-28) — 위 전수 재귀 스캔을 선언형으로 전환**: 전수 스캔은
+중첩 루트끼리 같은 폴더를 2~3중으로 큐잉하고 플랫폼 폴더(android/ios 등)까지
+잡아 대기 큐가 2,357건·하루 +29로 불어났고, SessionStart 훅이 매 세션 그걸
+주입해 진짜 경고가 묻혔다. 이제 루트 README의 SSOT-TRACK 블록
+(`router_registry.read_tracked_subfolders`)에 선언된 폴더만 본다 — 추적 대상은
+앱이 아니라 README(사람)가 정하고, 앱은 선언이 실제와 맞는지만 검증한다
+("선언했는데 폴더 없음"은 `fix_path`로 큐잉).
+
 **(D-095, 2026-09-04) — 작업 스케줄러 등록 자체를 실행 가능하게**: 위
 D-0XX(2026-09-03) 단락이 지적한 대로, 이 스크립트는 "GUI/세션 없이도 자동
 으로 돈다"고 문서에 적어놓고도 정작 스케줄러 등록 경로가 없어 실제로는
@@ -199,14 +207,28 @@ def _scan(registry_path: Path) -> list[dict]:
             )
             continue
 
-        # 2026-09-04 — 하위 폴더 전체 재귀 스캔(D-0XX, 사용자 요청 "파일
-        # 추적"). 루트 자신의 README 상태(freshness/marker, 아래)와는
-        # 독립적으로 항상 돈다 — 루트 자신의 README가 stale이어도 하위
-        # 폴더 추적은 계속 유효해야 함. 잦은 mtime 변경은 무시하고 "README
-        # 없음"/"있다가 사라짐" 두 가지만 본다.
+        freshness = router_registry.check_root_readme_freshness(r, README_STALE_DAYS)
+
+        # 하위 폴더 추적(2026-09-04 D-0XX 전수 재귀 → D-114 선언형). 루트
+        # README의 SSOT-TRACK 블록에 선언된 폴더만 본다 — 선언이 없으면 하위
+        # 추적 없음. 루트 자신의 README가 stale이어도 선언은 유효하게 읽는다.
+        # "README 없음"/"있다가 사라짐"에 더해 "선언했는데 폴더 없음"(이름
+        # 변경·이동으로 선언이 낡음)도 잡는다.
+        readme_for_track = freshness.get("readmePath")
+        declared = router_registry.read_tracked_subfolders(Path(readme_for_track)) if readme_for_track else []
         old_snapshot = router_registry.load_folder_snapshot(label)
-        new_snapshot = router_registry.scan_subfolder_readmes(root_path)
-        for rel_path, has_readme in new_snapshot.items():
+        new_snapshot: dict[str, bool] = {}
+        for rel_path in declared:
+            folder = root_path / rel_path
+            if not folder.is_dir():
+                queue(
+                    "subfolder", f"{label}:{rel_path}", "fix_path",
+                    "선언된 하위 폴더가 없음 - 이동/삭제 확인 또는 README 선언 수정",
+                    {"rootLabel": label, "relativePath": rel_path, "checkedPath": str(folder)},
+                )
+                continue
+            has_readme = any(p.name.lower() == "readme.md" for p in folder.iterdir() if p.is_file())
+            new_snapshot[rel_path] = has_readme
             if has_readme:
                 continue
             # 지난 스냅샷에 True로 있다가 지금 False면 "사라짐"이 더 구체적인
@@ -215,18 +237,17 @@ def _scan(registry_path: Path) -> list[dict]:
             if old_snapshot.get(rel_path) is True:
                 queue(
                     "subfolder", f"{label}:{rel_path}", "readme_deleted",
-                    "README.md가 있었는데 사라짐(폴더 삭제 포함)",
+                    "README.md가 있었는데 사라짐",
                     {"rootLabel": label, "relativePath": rel_path},
                 )
             else:
                 queue(
                     "subfolder", f"{label}:{rel_path}", "create_readme",
-                    "README.md 없음(하위 폴더)",
-                    {"rootLabel": label, "relativePath": rel_path, "checkedPath": str(root_path / rel_path)},
+                    "README.md 없음(선언된 하위 폴더)",
+                    {"rootLabel": label, "relativePath": rel_path, "checkedPath": str(folder)},
                 )
         router_registry.save_folder_snapshot(label, new_snapshot)
 
-        freshness = router_registry.check_root_readme_freshness(r, README_STALE_DAYS)
         if freshness["status"] == "no_readme":
             queue(
                 "root", label, "create_readme", "README.md 없음",
