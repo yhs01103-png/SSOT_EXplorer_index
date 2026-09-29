@@ -1,3 +1,5 @@
+<!-- SSOT-LABEL: SSOT_Explorer -->
+
 # SSOT Explorer
 
 [![tests](https://github.com/yhs01103-png/SSOT_EXplorer_index/actions/workflows/tests.yml/badge.svg)](https://github.com/yhs01103-png/SSOT_EXplorer_index/actions/workflows/tests.yml)
