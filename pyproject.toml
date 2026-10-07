@@ -110,6 +110,7 @@ files = [
     "ssot_background_watchdog.py",
     "ssot_core_session_scheduler.py",
     "ssot_mcp_server.py",
+    "ssot_state.py",
 ]
 
 [project.scripts]
@@ -151,6 +152,7 @@ py-modules = [
     "dev_console_server",
     "ssot_mcp_server",
     "ssot_core_session_scheduler",
+    "ssot_state",
     "router_ai_judgment",
     "router_classifier",
     "router_embeddings",

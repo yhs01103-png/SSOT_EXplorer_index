@@ -53,6 +53,11 @@ KEYWORD_REGISTRY_PATH = SCRIPTS_DIR / "ssot_keyword_registry.json"
 # 대상이 아니다.
 FOLDER_SNAPSHOT_PATH = SCRIPTS_DIR / "ssot_folder_snapshots.json"
 
+# ------------------------------------------------------------------ ssot_state.py
+# 2026-10-08 — 레지스트리 변경 이력 + 추적 파일 증분 감지 DB. 이 PC 로컬(OneDrive
+# 동기화 폴더 밖) — 여러 기기가 동시에 건드리면 SQLite가 손상될 수 있어서.
+STATE_DB_PATH = SCRIPTS_DIR / "ssot_state.db"
+
 # ---------------------------------------------------------------- router_watcher.py
 WATCHER_LOG_PATH = SCRIPTS_DIR / "ssot_watcher_log.json"
 

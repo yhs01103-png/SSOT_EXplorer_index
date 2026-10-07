@@ -41,6 +41,7 @@ import router_registry
 import router_sync
 import ssot_background_watchdog as watchdog
 import ssot_core_session_scheduler as core_scheduler
+import ssot_state
 
 _NOISE_DIR_NAMES = {
     ".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build",
@@ -207,6 +208,67 @@ def _cmd_when(args: argparse.Namespace) -> int:
         if result not in ("ok", "skip"):
             code = 1
     return code
+
+
+# ----------------------------------------------------------------- state(2026-10-08)
+
+def _state_paths(args: argparse.Namespace) -> tuple[Path, Path | None]:
+    registry_path = Path(args.registry) if args.registry else _default_registry_path()
+    return registry_path, (Path(args.db) if args.db else None)
+
+
+def _cmd_state_check(args: argparse.Namespace) -> int:
+    """레지스트리와 추적 파일(README/CLAUDE.md)을 증분으로 훑어 변경을 DB에 기록하고,
+    아직 확인 안 된 변경을 보여준다. 세션 시작 훅과 워치독이 같은 함수를 쓴다."""
+    registry_path, db_path = _state_paths(args)
+    report = ssot_state.check_all(registry_path, db_path, source="cli")
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0
+    lines = ssot_state.format_report(report, max_lines=args.max_lines)
+    print("\n".join(lines) if lines else "변경 없음.")
+    return 0
+
+
+def _cmd_state_ack(args: argparse.Namespace) -> int:
+    _, db_path = _state_paths(args)
+    print(f"{ssot_state.acknowledge_all(db_path)}건 확인 처리.")
+    return 0
+
+
+def _cmd_registry_history(args: argparse.Namespace) -> int:
+    registry_path, db_path = _state_paths(args)
+    ssot_state.record_registry(registry_path, db_path, source="cli")  # 이력 조회 직전 최신 상태 반영
+    rows = ssot_state.list_registry_versions(db_path, limit=args.limit)
+    if args.json:
+        print(json.dumps(rows, ensure_ascii=False, indent=2))
+        return 0
+    if not rows:
+        print("기록된 버전 없음.")
+        return 0
+    for r in rows:
+        mark = "" if r["ack_at"] or not r["significant"] else "  [확인 필요]"
+        print(f"v{r['id']:<4} {r['seen_at']}  {r['source']:<14} {r['summary']}{mark}")
+    return 0
+
+
+def _cmd_registry_restore(args: argparse.Namespace) -> int:
+    registry_path, db_path = _state_paths(args)
+    if not args.yes:
+        if not sys.stdin.isatty():
+            print("비대화형 세션에서는 --yes가 필요합니다(레지스트리를 덮어씁니다).", file=sys.stderr)
+            return 1
+        answer = input(f"{registry_path}\n  v{args.version} 시점으로 되돌립니다(현재 상태는 새 버전으로 보존). 계속할까요? [y/N] ")
+        if answer.strip().lower() != "y":
+            print("취소.")
+            return 1
+    try:
+        result = ssot_state.restore_registry(args.version, registry_path, db_path)
+    except ValueError as e:
+        print(str(e), file=sys.stderr)
+        return 1
+    print(f"복원됨: v{args.version} -> 새 버전 v{result.get('id')} ({result.get('summary')})")
+    return 0
 
 
 # ------------------------------------------------------------------------ init
@@ -408,6 +470,32 @@ def build_parser() -> argparse.ArgumentParser:
     p_schedule_core.add_argument("--uninstall", action="store_true", help="등록 대신 제거")
     p_schedule_core.add_argument("--yes", action="store_true", help="확인 없이 바로 실행(비대화형 자동화용)")
     p_schedule_core.set_defaults(func=_cmd_schedule_core_session)
+
+    def _add_state_args(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--registry", default=None, help="ssot-roots.json 경로(생략 시 기본 위치)")
+        p.add_argument("--db", default=None, help="상태 DB 경로(생략 시 ~/.claude/scripts/ssot_state.db)")
+
+    p_state_check = sub.add_parser("state-check", help="레지스트리/README/CLAUDE.md 변경을 증분 감지해 기록하고 확인 필요 항목 표시")
+    _add_state_args(p_state_check)
+    p_state_check.add_argument("--json", action="store_true", help="JSON으로 출력")
+    p_state_check.add_argument("--max-lines", type=int, default=8, help="표시할 최대 줄 수")
+    p_state_check.set_defaults(func=_cmd_state_check)
+
+    p_state_ack = sub.add_parser("state-ack", help="쌓인 변경을 전부 확인 처리")
+    _add_state_args(p_state_ack)
+    p_state_ack.set_defaults(func=_cmd_state_ack)
+
+    p_hist = sub.add_parser("registry-history", help="레지스트리 변경 이력(버전) 목록")
+    _add_state_args(p_hist)
+    p_hist.add_argument("--limit", type=int, default=20)
+    p_hist.add_argument("--json", action="store_true", help="JSON으로 출력")
+    p_hist.set_defaults(func=_cmd_registry_history)
+
+    p_restore = sub.add_parser("registry-restore", help="레지스트리를 지정한 버전으로 되돌림(현재 상태는 새 버전으로 보존)")
+    _add_state_args(p_restore)
+    p_restore.add_argument("version", type=int, help="registry-history에 나온 버전 번호")
+    p_restore.add_argument("--yes", action="store_true", help="확인 없이 바로 복원(비대화형 자동화용)")
+    p_restore.set_defaults(func=_cmd_registry_restore)
 
     p_list = sub.add_parser("list", help="등록된 루트 목록")
     p_list.add_argument("--registry", default=None, help="ssot-roots.json 경로(생략 시 기본 위치)")
