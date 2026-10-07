@@ -766,3 +766,22 @@ def test_readme_freshness_not_stale_after_pointer_resync_only(tmp_path):
     )
     result = rr.check_root_readme_freshness({"label": "a", "path": str(tmp_path)}, 30)
     assert result["status"] == "fresh"
+
+
+def test_max_other_mtime_skips_noise_dirs_but_counts_real_subfolders(tmp_path):
+    import os
+
+    readme = tmp_path / "README.md"
+    readme.write_text("r", encoding="utf-8")
+    old = readme.stat().st_mtime - 50 * 86400
+    os.utime(readme, (old, old))
+    noise = tmp_path / "app" / "node_modules" / "pkg"
+    noise.mkdir(parents=True)
+    (noise / "index.js").write_text("x", encoding="utf-8")
+    (tmp_path / "build").mkdir()
+    (tmp_path / "build" / "out.bin").write_text("x", encoding="utf-8")
+    # 노이즈 폴더 안 변경만 있으면 README는 뒤처진 게 아니다
+    assert rr.max_other_mtime(tmp_path, readme) is None
+
+    (tmp_path / "app" / "main.py").write_text("x", encoding="utf-8")
+    assert rr.max_other_mtime(tmp_path, readme) is not None

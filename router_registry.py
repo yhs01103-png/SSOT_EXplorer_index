@@ -801,14 +801,19 @@ def _is_generated_pointer(path: Path) -> bool:
 
 
 def max_other_mtime(root_path: Path, exclude: Path) -> float | None:
-    """root_path 밑(dot-폴더 제외, SearchWorker(D-013)와 같은 관례) exclude를
-    뺀 모든 파일 중 가장 최근 수정 시각. 파일이 하나도 없거나 전부 stat
-    실패면 None. 앱이 생성한 포인터 파일(CLAUDE.md/AGENTS.md 등 SYNC_MARKER
-    포함)은 제외한다 — 재동기화만 해도 README가 뒤처진 것으로 잡히는 오탐
-    방지(2026-10-07, 오늘 6개 루트 재동기화 직후 4곳이 실측으로 걸림)."""
+    """root_path 밑(dot-폴더와 NOISE_DIR_NAMES 제외) exclude를 뺀 모든 파일 중
+    가장 최근 수정 시각. 파일이 하나도 없거나 전부 stat 실패면 None. 앱이
+    생성한 포인터 파일(CLAUDE.md/AGENTS.md 등 SYNC_MARKER 포함)도 제외한다 —
+    재동기화만 해도 README가 뒤처진 것으로 잡히는 오탐 방지(2026-10-07, 오늘
+    6개 루트 재동기화 직후 4곳이 실측으로 걸림).
+
+    NOISE_DIR_NAMES(node_modules/build/venv 등)를 건너뛰는 이유(2026-10-08): 이
+    함수가 워치독 시간의 거의 전부였다 — 실측 트리 순회 28.0초 → 1.1초(파일
+    166,858개 → 5,957개). 부작용은 그 폴더들 안의 변경이 신선도에 안 잡히는
+    것인데, 빌드 산출물/의존성 변경은 README가 따라가야 할 변경이 아니다."""
     latest: float | None = None
     for dirpath, dirnames, filenames in os.walk(root_path):
-        dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+        dirnames[:] = [d for d in dirnames if not d.startswith(".") and d not in NOISE_DIR_NAMES]
         for name in filenames:
             p = Path(dirpath) / name
             if p == exclude or _is_generated_pointer(p):
