@@ -1,3 +1,4 @@
+<!-- SSOT-WHEN: 이 앱(SSOT_Explorer)의 코드·설계도·결정이력을 수정할 때 -->
 # SSOT_Explorer — 프로젝트 규칙
 
 마스터본은 이미 자동 로드돼 있다 — `~\.claude\CLAUDE.md`(사용자 레벨)가 `@import`로
