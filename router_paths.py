@@ -63,6 +63,9 @@ WATCHER_LOG_PATH = SCRIPTS_DIR / "ssot_watcher_log.json"
 
 # --------------------------------------------------------- ssot_background_watchdog.py
 WATCHDOG_LOG_PATH = SCRIPTS_DIR / "ssot_watchdog_log.json"
+# 2026-10-08 — 같은 시각에 워치독이 3개 등록돼 동시에 돌며 폴더 스냅샷/로그 파일 교체가
+# 충돌한 실측(PermissionError)에서 도입. 이미 실행 중이면 이번 실행은 건너뛴다.
+WATCHDOG_LOCK_PATH = SCRIPTS_DIR / "ssot_watchdog.lock"
 
 # ---------------------------------------------------- ssot_core_session_scheduler.py
 CORE_SESSION_SCHEDULER_LOG_PATH = SCRIPTS_DIR / "ssot_core_session_scheduler_log.json"

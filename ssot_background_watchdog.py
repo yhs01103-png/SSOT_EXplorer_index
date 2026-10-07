@@ -68,21 +68,25 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import shutil
 import subprocess
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
 import router_proposals
 import router_registry
 import router_sync
+import ssot_state
 from router_notify import (  # 2026-09-07 — 토스트 레이어로 이관, 재노출만(아래 참고)
     ToastProviderNotConfigured,
     send_toast,
 )
 from router_paths import (
+    WATCHDOG_LOCK_PATH,  # 2026-10-08 — 동시 실행 잠금 파일
     WATCHDOG_LOG_PATH,  # D-098, O-021 Stage 1 — 경로 레이어로 이관, 재노출만
 )
 from router_proposals import is_developer_mode, resolve_registry_path
@@ -137,6 +141,7 @@ def _log_run(
     toast_fired: bool,
     log_path: Path,
     error: str | None = None,
+    state_changes: int = 0,
 ) -> None:
     """매 실행을 원자적 쓰기로 기록(router_orchestrator._log_run과 동일
     패턴) — 상한 도달 시 오래된 것부터 버린다(세션 컨텍스트 로그와 동일
@@ -157,6 +162,7 @@ def _log_run(
         "newFindingsCount": len(findings),
         "toastFired": toast_fired,
         "error": error,
+        "stateChanges": state_changes,  # 2026-10-08 — 상태 DB에 아직 확인 안 된 변경 수
     })
     runs = runs[-WATCHDOG_LOG_MAX_ENTRIES:]
     router_proposals.atomic_write_json(log_path, runs)
@@ -335,8 +341,57 @@ def scan_and_queue(registry_path: Path) -> list[str]:
     return [f"[{finding['targetLabel']}] {finding['note']}" for finding in findings]
 
 
+WATCHDOG_LOCK_STALE_SEC = 600  # 이보다 오래된 잠금은 죽은 실행의 잔재로 보고 넘겨받는다
+
+
+def _acquire_lock(lock_path: Path, stale_sec: int = WATCHDOG_LOCK_STALE_SEC) -> bool:
+    """동시 실행 방지(2026-10-08). 작업 스케줄러에 같은 워치독이 여러 개 등록돼 같은 시각에
+    돌면 폴더 스냅샷 파일 교체가 서로 부딪혀 PermissionError가 났다(로그에 3일 연속 실측).
+    잠금을 못 잡으면 False — 호출부는 이번 실행을 건너뛴다. 프로세스가 죽어 잠금이 남아도
+    stale_sec가 지나면 다음 실행이 넘겨받는다."""
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    for _ in range(2):
+        try:
+            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            try:
+                age = time.time() - lock_path.stat().st_mtime
+            except OSError:
+                continue  # 확인하는 사이 해제됨 — 한 번 더 시도
+            if age < stale_sec:
+                return False
+            try:
+                lock_path.unlink()
+            except OSError:
+                return False
+            continue
+        with os.fdopen(fd, "w") as fh:
+            fh.write(f"{os.getpid()} {datetime.now().isoformat()}")
+        return True
+    return False
+
+
+def _release_lock(lock_path: Path) -> None:
+    try:
+        lock_path.unlink()
+    except OSError:
+        pass
+
+
 def main() -> None:
-    """실제 작업 스케줄러가 매일 실행하는 진입점 — scan_and_queue()와 달리
+    """작업 스케줄러 진입점 — 이미 다른 워치독이 돌고 있으면 건너뛰고, 아니면 잠금을 잡고
+    `_run()`을 실행한다."""
+    if not _acquire_lock(WATCHDOG_LOCK_PATH):
+        log.info("다른 워치독이 실행 중이라 이번 실행은 건너뜀(%s)", WATCHDOG_LOCK_PATH)
+        return
+    try:
+        _run()
+    finally:
+        _release_lock(WATCHDOG_LOCK_PATH)
+
+
+def _run() -> None:
+    """실제 작업 스케줄러가 매일 실행하는 본체 — scan_and_queue()와 달리
     이 경로에서만 `WATCHDOG_LOG_PATH`에 실행 기록을 남긴다(검사한 루트/
     라벨폴더 개수, 발견 목록 + 근거, 토스트를 실제로 띄웠는지까지). 알림
     본문은 요약(최대 5줄)이지만, 로그에는 요약이 아니라 findings 전체와
@@ -359,12 +414,24 @@ def main() -> None:
         findings = []
         error_message = f"{type(e).__name__}: {e}"
 
+    # 2026-10-08 — 상태 DB에 레지스트리/README/CLAUDE.md 변경을 기록한다(세션이 없는 날에도
+    # 이력이 빠지지 않게). 확인 처리는 안 한다 — 다음 세션 훅이 보여주고 사람이 확인한다.
+    # 개발자 모드가 꺼져 있으면 다른 자동화 표면과 동일하게 건드리지 않는다(D-057).
+    state_changes = 0
+    if is_developer_mode(registry_path):
+        try:
+            state_changes = ssot_state.check_all(registry_path, source="watchdog")["count"]
+        except Exception as e:
+            log.warning("상태 DB 점검 실패(워치독 본 작업엔 영향 없음): %s", e)
+
     roots_count = len(router_registry.load_roots(registry_path))
     labeled_count = len(router_registry.load_labeled_folders(registry_path))
 
     toast_fired = False
-    if findings:
+    if findings or state_changes:
         notices = [f"[{f['targetLabel']}] {f['note']}" for f in findings]
+        if state_changes:
+            notices.append(f"레지스트리/문서 변경 {state_changes}건 - 다음 세션에서 확인")
         body = "\n".join(notices[:5])
         if len(notices) > 5:
             body += f"\n...외 {len(notices) - 5}건"
@@ -380,7 +447,10 @@ def main() -> None:
         except ToastProviderNotConfigured as e:
             log.info(f"토스트 알림 생략({e}) - 실패만 로그에 남김: {error_message}")
 
-    _log_run(roots_count, labeled_count, findings, toast_fired, WATCHDOG_LOG_PATH, error=error_message)
+    _log_run(
+        roots_count, labeled_count, findings, toast_fired, WATCHDOG_LOG_PATH,
+        error=error_message, state_changes=state_changes,
+    )
 
 
 # ---------------------------------------------------- D-095: 작업 스케줄러 등록

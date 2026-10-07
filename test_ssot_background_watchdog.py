@@ -7,6 +7,7 @@ import pytest
 
 import router_registry as rr
 import ssot_background_watchdog as watchdog
+import ssot_state
 
 
 @pytest.fixture(autouse=True)
@@ -17,6 +18,10 @@ def isolated_folder_snapshot(tmp_path, monkeypatch):
     안 건드리게 이 파일의 모든 테스트에 기본 격리 — 개별 테스트가 다시
     patch해도 같은 tmp_path 기반이라 무해하다."""
     monkeypatch.setattr(rr, "FOLDER_SNAPSHOT_PATH", tmp_path / "folder-snapshots.json")
+    # 2026-10-08 — main()은 동시 실행 잠금과 상태 DB를 쓴다. 실제 사용자 파일(~/.claude/scripts)을
+    # 절대 건드리지 않게 이 파일의 모든 테스트에 기본 격리.
+    monkeypatch.setattr(watchdog, "WATCHDOG_LOCK_PATH", tmp_path / "watchdog.lock")
+    monkeypatch.setattr(ssot_state, "STATE_DB_PATH", tmp_path / "state.db")
 
 
 def test_scan_and_queue_flags_missing_root_path(tmp_path):
@@ -690,3 +695,69 @@ def test_scan_flags_stale_neighbors_block_once(tmp_path):
 
     pending = rr.load_pending_actions(registry_path)
     assert [p["actionType"] for p in pending] == ["modify_claude_md"]
+
+
+# ------------------------------------------------ 동시 실행 잠금 + 상태 DB(2026-10-08)
+
+def test_acquire_lock_blocks_second_runner_until_released(tmp_path):
+    lock = tmp_path / "w.lock"
+    assert watchdog._acquire_lock(lock) is True
+    assert watchdog._acquire_lock(lock) is False
+    watchdog._release_lock(lock)
+    assert watchdog._acquire_lock(lock) is True
+
+
+def test_acquire_lock_takes_over_stale_lock(tmp_path):
+    import os
+
+    lock = tmp_path / "w.lock"
+    lock.write_text("dead", encoding="utf-8")
+    old = lock.stat().st_mtime - 3600
+    os.utime(lock, (old, old))
+    assert watchdog._acquire_lock(lock, stale_sec=600) is True
+
+
+def test_main_skips_entirely_when_another_watchdog_holds_the_lock(tmp_path, monkeypatch):
+    registry_path = tmp_path / "ssot-roots.json"
+    log_path = tmp_path / "ssot_watchdog_log.json"
+    rr.add_root({"label": "a", "path": str(tmp_path / "gone")}, registry_path)
+    monkeypatch.setenv("SSOT_REGISTRY_PATH", str(registry_path))
+    monkeypatch.setattr(watchdog, "WATCHDOG_LOG_PATH", log_path)
+    monkeypatch.setattr(watchdog, "send_toast", lambda title, body: None)
+    assert watchdog._acquire_lock(watchdog.WATCHDOG_LOCK_PATH) is True
+
+    watchdog.main()
+
+    assert not log_path.exists()
+    assert rr.load_pending_actions(registry_path) == []
+
+
+def test_main_releases_lock_even_when_run_raises(tmp_path, monkeypatch):
+    monkeypatch.setattr(watchdog, "_run", lambda: (_ for _ in ()).throw(RuntimeError("boom")))
+    with pytest.raises(RuntimeError):
+        watchdog.main()
+    assert not watchdog.WATCHDOG_LOCK_PATH.exists()
+
+
+def test_main_records_state_changes_in_log_and_toast(tmp_path, monkeypatch):
+    root = tmp_path / "proj"
+    root.mkdir()
+    (root / "README.md").write_text("<!-- SSOT-LABEL: a -->\n본문\n", encoding="utf-8")
+    registry_path = tmp_path / "ssot-roots.json"
+    log_path = tmp_path / "ssot_watchdog_log.json"
+    rr.add_root({"label": "a", "path": str(root)}, registry_path)
+    monkeypatch.setenv("SSOT_REGISTRY_PATH", str(registry_path))
+    monkeypatch.setattr(watchdog, "WATCHDOG_LOG_PATH", log_path)
+    toasts = []
+    monkeypatch.setattr(watchdog, "send_toast", lambda title, body: toasts.append(body))
+
+    watchdog.main()  # 첫 실행은 기준선 — 변경 없음
+    assert watchdog.load_watchdog_log(log_path)[-1]["stateChanges"] == 0
+    assert toasts == []
+
+    rr.add_root({"label": "b", "path": str(root)}, registry_path)  # 레지스트리가 바뀜
+    watchdog.main()
+
+    last = watchdog.load_watchdog_log(log_path)[-1]
+    assert last["stateChanges"] == 1
+    assert any("레지스트리/문서 변경 1건" in b for b in toasts)
