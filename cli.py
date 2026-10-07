@@ -221,7 +221,11 @@ def _cmd_state_check(args: argparse.Namespace) -> int:
     """레지스트리와 추적 파일(README/CLAUDE.md)을 증분으로 훑어 변경을 DB에 기록하고,
     아직 확인 안 된 변경을 보여준다. 세션 시작 훅과 워치독이 같은 함수를 쓴다."""
     registry_path, db_path = _state_paths(args)
-    report = ssot_state.check_all(registry_path, db_path, source="cli")
+    try:
+        report = ssot_state.check_all(registry_path, db_path, source="cli")
+    except ValueError as e:  # DB가 다른 레지스트리 전용
+        print(str(e), file=sys.stderr)
+        return 1
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0
@@ -238,7 +242,11 @@ def _cmd_state_ack(args: argparse.Namespace) -> int:
 
 def _cmd_registry_history(args: argparse.Namespace) -> int:
     registry_path, db_path = _state_paths(args)
-    ssot_state.record_registry(registry_path, db_path, source="cli")  # 이력 조회 직전 최신 상태 반영
+    try:
+        ssot_state.record_registry(registry_path, db_path, source="cli")  # 이력 조회 직전 최신 상태 반영
+    except ValueError as e:
+        print(str(e), file=sys.stderr)
+        return 1
     rows = ssot_state.list_registry_versions(db_path, limit=args.limit)
     if args.json:
         print(json.dumps(rows, ensure_ascii=False, indent=2))

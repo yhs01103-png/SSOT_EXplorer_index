@@ -241,3 +241,29 @@ def test_cli_restore_requires_yes_when_not_interactive(env, capsys, monkeypatch)
     st.record_registry(env["reg"], env["db"])
     monkeypatch.setattr("sys.stdin.isatty", lambda: False)
     assert cli.main(["registry-restore", "1", "--registry", str(env["reg"]), "--db", str(env["db"])]) == 1
+
+
+# ------------------------------------------------- DB는 하나의 레지스트리에만 묶인다
+
+def test_db_rejects_a_different_registry(env, tmp_path):
+    st.record_registry(env["reg"], env["db"])
+    other = tmp_path / "other-roots.json"
+    other.write_text(json.dumps({"roots": []}), encoding="utf-8")
+    with pytest.raises(ValueError, match="다른 레지스트리"):
+        st.record_registry(other, env["db"])
+    with pytest.raises(ValueError):
+        st.check_files(other, env["db"])
+    assert len(st.list_registry_versions(env["db"])) == 1  # 오염 없음
+
+
+def test_same_registry_path_spelled_differently_is_accepted(env):
+    st.record_registry(env["reg"], env["db"])
+    assert st.record_registry(str(env["reg"]).upper() if os.name == "nt" else env["reg"], env["db"]) is None
+
+
+def test_cli_reports_binding_error_without_traceback(env, tmp_path, capsys):
+    st.record_registry(env["reg"], env["db"])
+    other = tmp_path / "other-roots.json"
+    other.write_text(json.dumps({"roots": []}), encoding="utf-8")
+    assert cli.main(["state-check", "--registry", str(other), "--db", str(env["db"])]) == 1
+    assert "다른 레지스트리" in capsys.readouterr().err

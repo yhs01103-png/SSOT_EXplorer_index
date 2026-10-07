@@ -49,6 +49,10 @@ MAX_DIFF_CHARS = 4000
 MAX_SUMMARY_CHARS = 500
 
 _SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS registry_versions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   seen_at TEXT NOT NULL,
@@ -94,7 +98,14 @@ def _sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def _connect(db_path: Path | None = None) -> sqlite3.Connection:
+def _norm_path(p: Path | str) -> str:
+    return os.path.normcase(os.path.abspath(str(p)))
+
+
+def _connect(db_path: Path | None = None, registry_path: Path | None = None) -> sqlite3.Connection:
+    """registry_path를 주면 이 DB를 그 레지스트리 전용으로 묶는다(첫 사용 때 기록, 이후 다른
+    레지스트리가 오면 ValueError). 테스트나 `--registry other.json` 실행이 실제 이력을 오염시키는
+    걸 막는다 — 실제로 훅 테스트의 임시 레지스트리가 실제 DB에 버전으로 쌓인 적이 있다."""
     path = Path(db_path) if db_path else Path(STATE_DB_PATH)
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path, timeout=10)
@@ -104,6 +115,18 @@ def _connect(db_path: Path | None = None) -> sqlite3.Connection:
     except sqlite3.DatabaseError:
         pass
     conn.executescript(_SCHEMA)
+    if registry_path is not None:
+        bound = conn.execute("SELECT value FROM meta WHERE key='registry_path'").fetchone()
+        wanted = _norm_path(registry_path)
+        if bound is None:
+            conn.execute("INSERT INTO meta (key, value) VALUES ('registry_path', ?)", (wanted,))
+            conn.commit()
+        elif bound["value"] != wanted:
+            conn.close()
+            raise ValueError(
+                f"이 상태 DB는 다른 레지스트리({bound['value']}) 전용입니다. 별도 레지스트리는 --db로 "
+                "DB를 따로 지정하세요(이전 레지스트리를 옮긴 거라면 DB 파일을 지우면 새 기준선으로 시작)."
+            )
     return conn
 
 
@@ -160,7 +183,7 @@ def record_registry(
         st = registry_path.stat()
     except OSError:
         return None
-    with closing(_connect(db_path)) as conn:
+    with closing(_connect(db_path, registry_path)) as conn:
         last = conn.execute("SELECT * FROM registry_versions ORDER BY id DESC LIMIT 1").fetchone()
         if last and last["size"] == st.st_size and last["mtime_ns"] == st.st_mtime_ns:
             return None
@@ -213,7 +236,7 @@ def restore_registry(version_id: int, registry_path: Path, db_path: Path | None 
     보존하므로 복원 자체도 되돌릴 수 있다. 낙관적 동시성 해시는 건드리지 않아서, 복원 전에
     레지스트리를 읽어 둔 다른 프로세스는 다음 저장 때 충돌로 안전하게 중단된다."""
     registry_path = Path(registry_path)
-    with closing(_connect(db_path)) as conn:
+    with closing(_connect(db_path, registry_path)) as conn:
         row = conn.execute("SELECT id, snapshot FROM registry_versions WHERE id=?", (version_id,)).fetchone()
     if row is None:
         raise ValueError(f"버전 {version_id}을(를) 찾을 수 없습니다.")
@@ -283,7 +306,7 @@ def check_files(registry_path: Path, db_path: Path | None = None) -> list[dict]:
     기준선으로만 저장한다(최초 실행에서 수십 건이 쏟아지는 걸 막음)."""
     new_changes: list[dict] = []
     tracked = tracked_files(registry_path)
-    with closing(_connect(db_path)) as conn:
+    with closing(_connect(db_path, registry_path)) as conn:
         now = _now()
 
         def add_change(path, kind, label, change, old_sha, new_sha, diff):
