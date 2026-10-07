@@ -489,3 +489,32 @@ def test_schedule_core_session_custom_command_passed_through(monkeypatch):
     monkeypatch.setattr(core_scheduler, "install_scheduled_task", _fake_install)
     cli.main(["schedule-core-session", "--yes", "--command", "python sched.py"])
     assert captured["command"] == ["python", "sched.py"]
+
+
+# ------------------------------------------------------------------ when
+
+def test_cli_when_sets_condition_and_syncs_self_and_nearest_parent(tmp_path, capsys):
+    import json
+
+    top = tmp_path / "top"
+    inner = top / "inner"
+    inner.mkdir(parents=True)
+    reg = tmp_path / "ssot-roots.json"
+    reg.write_text(json.dumps({"roots": [
+        {"label": "top", "path": str(top)},
+        {"label": "inner", "path": str(inner)},
+    ]}), encoding="utf-8")
+
+    code = cli.main(["when", "inner", "안쪽 작업일 때", "--sync", "--registry", str(reg)])
+
+    assert code == 0
+    assert "<!-- SSOT-WHEN: 안쪽 작업일 때 -->" in (inner / "CLAUDE.md").read_text(encoding="utf-8")
+    assert "- 하위: `inner` — 안쪽 작업일 때" in (top / "CLAUDE.md").read_text(encoding="utf-8")
+
+
+def test_cli_when_unknown_label_fails(tmp_path, capsys):
+    import json
+
+    reg = tmp_path / "ssot-roots.json"
+    reg.write_text(json.dumps({"roots": []}), encoding="utf-8")
+    assert cli.main(["when", "nope", "x", "--registry", str(reg)]) == 1

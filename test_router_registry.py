@@ -715,3 +715,21 @@ def test_set_core_path_anchor_allows_normal_windows_path(tmp_path):
     registry_path = tmp_path / "ssot-roots.json"
     rr.set_core_path_anchor("C:\\Users\\me\\project", registry_path)
     assert rr.load_core_path(registry_path)["path"] == "C:\\Users\\me\\project"
+
+
+def test_set_root_when_stores_normalized_value_and_clears(tmp_path):
+    registry_path = tmp_path / "ssot-roots.json"
+    rr.add_root({"label": "a", "path": str(tmp_path)}, registry_path)
+    assert rr.set_root_when("a", "  서버\n작업일  때 --> ", registry_path) == "서버 작업일 때"
+    assert rr.load_roots(registry_path)[0]["whenCondition"] == "서버 작업일 때"
+    assert rr.set_root_when("a", "", registry_path) == ""
+    assert rr.load_roots(registry_path)[0]["whenCondition"] == ""
+
+
+def test_set_root_when_rejects_too_long_and_unknown_label(tmp_path):
+    registry_path = tmp_path / "ssot-roots.json"
+    rr.add_root({"label": "a", "path": str(tmp_path)}, registry_path)
+    with pytest.raises(ValueError):
+        rr.set_root_when("a", "가" * (rr.WHEN_MAX_CHARS + 1), registry_path)
+    with pytest.raises(ValueError):
+        rr.set_root_when("nope", "x", registry_path)

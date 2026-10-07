@@ -294,10 +294,19 @@ def test_list_child_claude_mds_caps_at_max_children(tmp_path):
     assert extra == 2
 
 
-def test_summary_strips_pointer_tail_from_generated_heading(tmp_path):
+def test_summary_marks_generated_pointer_without_when_as_unwritten(tmp_path):
     _md(tmp_path / "x", f"# x — SSOT 인덱스 (CLAUDE.md init — {rs.SYNC_MARKER}, 손으로 고치지 말 것)\n")
     (_, summary), = rs.list_child_claude_mds(tmp_path)[0]
-    assert summary == "x — SSOT 인덱스"
+    assert summary == rs.NO_WHEN_PLACEHOLDER
+
+
+def test_summary_prefers_when_even_on_generated_pointer(tmp_path):
+    _md(
+        tmp_path / "x",
+        f"<!-- SSOT-LABEL: x -->\n<!-- SSOT-WHEN: 서버 작업일 때 -->\n# x — SSOT 인덱스 (init — {rs.SYNC_MARKER})\n",
+    )
+    (_, summary), = rs.list_child_claude_mds(tmp_path)[0]
+    assert summary == "서버 작업일 때"
 
 
 def test_find_top_root_returns_outermost_containing_root(tmp_path):
@@ -398,3 +407,32 @@ def test_check_claude_md_pointer_ignores_v1_pointer_without_block_or_hand_writte
 
     (top / "CLAUDE.md").write_text("손으로 쓴 파일", encoding="utf-8")
     assert rs.check_claude_md_pointer(top, roots[0], roots, reg) == []
+
+
+# ------------------------------------------------ whenCondition(레지스트리 → 포인터 → 부모 요약)
+
+def test_extended_pointer_emits_when_marker_from_registry_and_parent_shows_it(tmp_path):
+    top, inner, reg, roots = _two_level_setup(tmp_path)
+    (inner / "CLAUDE.md").unlink()
+    roots[1]["whenCondition"] = "안쪽 API 작업일 때"
+    rs.sync_root(inner, roots[1], reg, formats=["CLAUDE.md"])
+    text = (inner / "CLAUDE.md").read_text(encoding="utf-8")
+    assert text.splitlines()[1] == "<!-- SSOT-WHEN: 안쪽 API 작업일 때 -->"
+    assert rs.list_child_claude_mds(top)[0] == [("inner", "안쪽 API 작업일 때")]
+
+
+def test_pointer_without_when_condition_has_no_when_line(tmp_path):
+    top, inner, reg, roots = _two_level_setup(tmp_path)
+    text = rs.generate_init_pointer(roots[0], "CLAUDE.md", reg, roots=roots, folder=top)
+    assert rs.WHEN_MARKER_PREFIX not in text
+
+
+def test_check_flags_when_condition_drift_between_registry_and_file(tmp_path):
+    top, inner, reg, roots = _two_level_setup(tmp_path)
+    (inner / "CLAUDE.md").unlink()
+    rs.sync_root(inner, roots[1], reg, formats=["CLAUDE.md"])
+    assert rs.check_claude_md_pointer(inner, roots[1], roots, reg) == []
+
+    roots[1]["whenCondition"] = "새로 정한 조건"
+    notes = [i["note"] for i in rs.check_claude_md_pointer(inner, roots[1], roots, reg)]
+    assert any("SSOT-WHEN 조건이 레지스트리 whenCondition과 다름" in n for n in notes)

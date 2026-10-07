@@ -97,6 +97,9 @@ REGISTRY_SCHEMA = {
                     # 본다(30일 문턱값 재사용).
                     "lastAudited": {"type": "string", "pattern": r"^$|^\d{4}-\d{2}-\d{2}$"},
                     "previousLabels": {"type": "array", "items": {"type": "string", "minLength": 1}},
+                    # 2026-10-07 — 부모 CLAUDE.md의 하위 목록에 뜨는 한 줄 "언제 들어갈지"
+                    # 조건. 생성되는 포인터 맨 위 `<!-- SSOT-WHEN: ... -->`로 나간다.
+                    "whenCondition": {"type": "string"},
                     "dependsOnDocs": {"type": "array", "items": {"type": "string"}},
                     # 2026-08-17(D-058, O-013) — 액션 레지스트리. trigger는
                     # fnmatch 글롭(예: "*/productized/*"), policy는 호출한

@@ -111,7 +111,24 @@ NEIGHBORS_START = "<!-- SSOT-NEIGHBORS:START -->"
 NEIGHBORS_END = "<!-- SSOT-NEIGHBORS:END -->"
 WHEN_MARKER_PREFIX = "<!-- SSOT-WHEN:"
 MAX_CHILDREN = 10
-_SUMMARY_MAX_CHARS = 80
+_SUMMARY_MAX_CHARS = router_registry.WHEN_MAX_CHARS
+NO_WHEN_PLACEHOLDER = "(조건 미작성 — `ssot when <label> \"조건\"`)"
+
+
+def read_when_marker(path: Path) -> str | None:
+    """파일 앞 20줄에서 `<!-- SSOT-WHEN: ... -->` 값을 읽는다. 없거나 비면 None."""
+    try:
+        with path.open("r", encoding="utf-8-sig", errors="replace") as fh:
+            for _ in range(20):
+                line = fh.readline()
+                if not line:
+                    break
+                s = line.strip()
+                if s.startswith(WHEN_MARKER_PREFIX) and s.endswith("-->"):
+                    return s[len(WHEN_MARKER_PREFIX):-len("-->")].strip() or None
+    except OSError:
+        return None
+    return None
 
 _POINTER_TOP_RE = re.compile(r"^최상위 CLAUDE\.md: `([^`]+)`", re.MULTILINE)
 
@@ -163,8 +180,10 @@ def _summarize_claude_md(path: Path) -> str:
     except OSError:
         pass
     if heading:
-        if SYNC_MARKER in heading and " (" in heading:
-            heading = heading.split(" (", 1)[0]
+        if SYNC_MARKER in heading:
+            # 앱이 만든 포인터 제목("이름 — SSOT 인덱스")은 이름만 반복할 뿐 "언제
+            # 들어갈지"를 안 알려준다 — 조건 미작성이 눈에 띄게 표시한다.
+            return NO_WHEN_PLACEHOLDER
         return heading[:_SUMMARY_MAX_CHARS]
     return path.name
 
@@ -262,8 +281,11 @@ def generate_init_pointer(
             "다시 조건에 맞는 하위만 따라간다.\n\n"
             f"{generate_neighbors_block(folder)}\n"
         )
+    when = (entry.get("whenCondition") or "").strip() if extended else ""
+    when_line = f"{WHEN_MARKER_PREFIX} {router_registry.normalize_when(when)} -->\n" if when else ""
     return (
         f"<!-- SSOT-LABEL: {entry['label']} -->\n"
+        f"{when_line}"
         f"# {entry['label']} — SSOT 인덱스 ({format_name} init — {SYNC_MARKER}, "
         "손으로 고치지 말 것)\n\n"
         "이 폴더는 SSOT 레지스트리에 등록되어 있다. 실제 참조조건/인덱싱 규칙은 "
@@ -384,6 +406,14 @@ def check_claude_md_pointer(root_path: Path, entry: dict, roots: list[dict], reg
         })
 
     actual_block = extract_neighbors_block(text)
+    if actual_block is not None:  # 2단계 이후 파일만 — 조건 필드도 이 시점부터 생성됨
+        wanted_when = (entry.get("whenCondition") or "").strip()
+        wanted_when = " ".join(wanted_when.replace("-->", " ").split())
+        if (read_when_marker(target) or "") != wanted_when:
+            issues.append({
+                "note": "CLAUDE.md SSOT-WHEN 조건이 레지스트리 whenCondition과 다름(재동기화 필요)",
+                "evidence": {**base, "registryWhen": wanted_when, "fileWhen": read_when_marker(target)},
+            })
     if actual_block is not None and actual_block != generate_neighbors_block(root_path):
         issues.append({
             "note": "CLAUDE.md 이웃(하위 1단) 블록이 실제 폴더 상태와 다름(재동기화 필요)",

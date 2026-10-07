@@ -100,6 +100,7 @@ def load_roots(registry_path: Path) -> list[dict]:
         # 재사용).
         r.setdefault("lastAudited", "")
         r.setdefault("previousLabels", [])
+        r.setdefault("whenCondition", "")  # 2026-10-07 — 부모 CLAUDE.md 하위 목록의 한 줄 조건
     return roots
 
 
@@ -160,6 +161,32 @@ def mark_root_audited(label: str, registry_path: Path, audited_on: str) -> None:
         raise ValueError(f"label '{label}'을(를) 찾을 수 없습니다.")
     target["lastAudited"] = audited_on
     save_roots(roots, registry_path)
+
+
+WHEN_MAX_CHARS = 80  # 부모 하위 목록 한 줄에 들어갈 상한 — router_sync 요약 상한과 동일값
+
+
+def normalize_when(text: str) -> str:
+    """`<!-- SSOT-WHEN: ... -->` 한 줄에 안전하게 들어가도록 다듬는다 — 줄바꿈/연속
+    공백을 한 칸으로, 주석을 끊는 `-->`는 제거. 상한 초과면 ValueError(자르면
+    문장이 어색하게 끊기므로 사람이 줄이게 한다)."""
+    cleaned = " ".join(text.replace("-->", " ").split())
+    if len(cleaned) > WHEN_MAX_CHARS:
+        raise ValueError(f"조건이 {len(cleaned)}자 — {WHEN_MAX_CHARS}자 이하로 줄여주세요: {cleaned}")
+    return cleaned
+
+
+def set_root_when(label: str, when: str, registry_path: Path) -> str:
+    """roots[label].whenCondition을 설정(빈 문자열이면 해제)하고 정규화된 값을
+    돌려준다. save_roots의 낙관적 동시성 제어를 그대로 따른다."""
+    normalized = normalize_when(when) if when.strip() else ""
+    roots = load_roots(registry_path)
+    target = next((r for r in roots if r["label"] == label), None)
+    if target is None:
+        raise ValueError(f"label '{label}'을(를) 찾을 수 없습니다.")
+    target["whenCondition"] = normalized
+    save_roots(roots, registry_path)
+    return normalized
 
 
 def record_root_rename(label: str, old_label: str, registry_path: Path) -> None:

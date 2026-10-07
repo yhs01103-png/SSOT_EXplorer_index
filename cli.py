@@ -168,6 +168,47 @@ def _cmd_register(args: argparse.Namespace) -> int:
     return 0
 
 
+# ------------------------------------------------------------------------ when
+
+def _nearest_ancestor_root(entry: dict, roots: list[dict]) -> dict | None:
+    """entry 루트를 (자신 제외) 포함하는 등록 루트 중 가장 가까운(경로 가장 긴) 것."""
+    me = Path(entry["path"])
+    ancestors = [
+        r for r in roots
+        if r["label"] != entry["label"] and Path(r["path"]) != me and me.is_relative_to(Path(r["path"]))
+    ]
+    return max(ancestors, key=lambda r: len(Path(r["path"]).parts), default=None)
+
+
+def _cmd_when(args: argparse.Namespace) -> int:
+    """루트의 "언제 들어갈지" 한 줄 조건을 레지스트리에 기록한다 — 부모 CLAUDE.md의
+    하위 목록에 뜨는 요약의 정본. 빈 문자열이면 해제. --sync면 이 루트와 가장
+    가까운 상위 루트의 CLAUDE.md만 재동기화한다(손편집 파일은 건너뜀)."""
+    registry_path = Path(args.registry) if args.registry else _default_registry_path()
+    try:
+        value = router_registry.set_root_when(args.label, args.condition, registry_path)
+    except (ValueError, router_registry.RegistryConflictError) as e:
+        print(str(e), file=sys.stderr)
+        return 1
+    print(f"{args.label}: whenCondition = {value!r}" if value else f"{args.label}: whenCondition 해제")
+    if not args.sync:
+        print("CLAUDE.md 반영은 `--sync`로 재실행하거나 `ssot sync <label> --formats CLAUDE.md`.")
+        return 0
+    roots = router_registry.load_roots(registry_path)
+    entry = next(r for r in roots if r["label"] == args.label)
+    targets = [entry]
+    parent = _nearest_ancestor_root(entry, roots)
+    if parent is not None:
+        targets.append(parent)
+    code = 0
+    for r in targets:
+        result = router_sync.sync_root(Path(r["path"]), r, registry_path, formats=["CLAUDE.md"])["CLAUDE.md"]
+        print(f"{result:<18} {r['label']} CLAUDE.md")
+        if result not in ("ok", "skip"):
+            code = 1
+    return code
+
+
 # ------------------------------------------------------------------------ init
 
 def _cmd_init(args: argparse.Namespace) -> int:
@@ -328,6 +369,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_register.add_argument("--condition", default="", help="참조조건(비워두면 나중에 채워도 됨)")
     p_register.add_argument("--registry", default=None, help="ssot-roots.json 경로(생략 시 기본 위치)")
     p_register.set_defaults(func=_cmd_register)
+
+    p_when = sub.add_parser("when", help="부모 CLAUDE.md 하위 목록에 뜨는 한 줄 조건(whenCondition) 설정")
+    p_when.add_argument("label", help="레지스트리에 등록된 루트의 label")
+    p_when.add_argument("condition", help="언제 이 폴더로 들어가야 하는지 한 줄(80자 이하, 빈 문자열이면 해제)")
+    p_when.add_argument("--sync", action="store_true", help="이 루트와 가장 가까운 상위 루트의 CLAUDE.md도 바로 재동기화")
+    p_when.add_argument("--registry", default=None, help="ssot-roots.json 경로(생략 시 기본 위치)")
+    p_when.set_defaults(func=_cmd_when)
 
     p_init = sub.add_parser("init", help="이 경로 밑에서 아직 등록 안 된 후보 폴더를 나열(자동 등록 안 함)")
     p_init.add_argument("path", nargs="?", default=".", help="스캔할 경로(기본: 현재 디렉터리)")
