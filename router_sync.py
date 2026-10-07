@@ -24,7 +24,7 @@ from pathlib import Path
 
 import router_registry
 
-SYNC_MARKER = "SSOT Explorer가 동기화"  # 두 생성 모드(포인터/전체복제) 공통 마커
+SYNC_MARKER = router_registry.SYNC_MARKER  # 두 생성 모드(포인터/전체복제) 공통 마커
 
 
 def resolve_claude_md_target(folder: Path) -> Path:

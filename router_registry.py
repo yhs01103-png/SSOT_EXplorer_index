@@ -783,16 +783,35 @@ def find_index_files(folder: Path) -> dict:
 # router_sync/router_registry가 이미 여러 번 겪은 "GUI 전용 모듈에 갇힌
 # 순수 로직을 뽑아낸다"(D-068/069/071) 패턴을 한 번 더 적용.
 
+SYNC_MARKER = "SSOT Explorer가 동기화"  # router_sync가 재노출 — 앱이 만든 포인터 파일의 표식
+GENERATED_POINTER_NAMES = {"claude.md", "agents.md", ".cursorrules", ".windsurfrules"}
+
+
+def _is_generated_pointer(path: Path) -> bool:
+    """앱이 SYNC_MARKER를 박아 만든 포인터 파일인가. 이름이 후보일 때만 앞 2KB를
+    읽는다 — 손으로 쓴 CLAUDE.md는 해당 안 됨(내용 변경이 곧 실제 변경이므로)."""
+    if path.name.lower() not in GENERATED_POINTER_NAMES:
+        return False
+    try:
+        with path.open("rb") as fh:
+            head = fh.read(2048)
+    except OSError:
+        return False
+    return SYNC_MARKER.encode("utf-8") in head
+
+
 def max_other_mtime(root_path: Path, exclude: Path) -> float | None:
     """root_path 밑(dot-폴더 제외, SearchWorker(D-013)와 같은 관례) exclude를
     뺀 모든 파일 중 가장 최근 수정 시각. 파일이 하나도 없거나 전부 stat
-    실패면 None."""
+    실패면 None. 앱이 생성한 포인터 파일(CLAUDE.md/AGENTS.md 등 SYNC_MARKER
+    포함)은 제외한다 — 재동기화만 해도 README가 뒤처진 것으로 잡히는 오탐
+    방지(2026-10-07, 오늘 6개 루트 재동기화 직후 4곳이 실측으로 걸림)."""
     latest: float | None = None
     for dirpath, dirnames, filenames in os.walk(root_path):
         dirnames[:] = [d for d in dirnames if not d.startswith(".")]
         for name in filenames:
             p = Path(dirpath) / name
-            if p == exclude:
+            if p == exclude or _is_generated_pointer(p):
                 continue
             try:
                 mtime = p.stat().st_mtime

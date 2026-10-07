@@ -733,3 +733,36 @@ def test_set_root_when_rejects_too_long_and_unknown_label(tmp_path):
         rr.set_root_when("a", "가" * (rr.WHEN_MAX_CHARS + 1), registry_path)
     with pytest.raises(ValueError):
         rr.set_root_when("nope", "x", registry_path)
+
+
+def test_max_other_mtime_ignores_generated_pointer_but_counts_hand_written_claude_md(tmp_path):
+    import os
+    import router_sync
+
+    readme = tmp_path / "README.md"
+    readme.write_text("r", encoding="utf-8")
+    old = readme.stat().st_mtime - 10 * 86400
+    os.utime(readme, (old, old))
+    (tmp_path / "CLAUDE.md").write_text(
+        router_sync.generate_init_pointer({"label": "a"}, "CLAUDE.md", tmp_path / "reg.json"), encoding="utf-8"
+    )
+    # 앱이 만든 포인터만 새로 써졌다 → README 뒤처짐으로 안 잡혀야 함
+    assert rr.max_other_mtime(tmp_path, readme) is None
+
+    (tmp_path / "CLAUDE.md").write_text("손으로 쓴 규칙", encoding="utf-8")
+    assert rr.max_other_mtime(tmp_path, readme) is not None
+
+
+def test_readme_freshness_not_stale_after_pointer_resync_only(tmp_path):
+    import os
+    import router_sync
+
+    readme = tmp_path / "README.md"
+    readme.write_text("r", encoding="utf-8")
+    old = readme.stat().st_mtime - 100 * 86400
+    os.utime(readme, (old, old))
+    (tmp_path / "CLAUDE.md").write_text(
+        router_sync.generate_init_pointer({"label": "a"}, "CLAUDE.md", tmp_path / "reg.json"), encoding="utf-8"
+    )
+    result = rr.check_root_readme_freshness({"label": "a", "path": str(tmp_path)}, 30)
+    assert result["status"] == "fresh"
