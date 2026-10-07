@@ -197,7 +197,7 @@ REGISTRY_SCHEMA = {
                     "targetLabel": {"type": "string", "minLength": 1},
                     "actionType": {
                         "type": "string",
-                        "enum": ["create_readme", "modify_readme", "fix_path", "retire", "readme_deleted"],
+                        "enum": ["create_readme", "modify_readme", "modify_claude_md", "fix_path", "retire", "readme_deleted"],
                     },
                     "requestedAt": {"type": "string", "pattern": r"^\d{4}-\d{2}-\d{2}$"},
                     "note": {"type": "string"},

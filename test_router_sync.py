@@ -235,3 +235,28 @@ def test_sync_root_force_overwrites_without_confirmation_step(tmp_path):
     results = rs.sync_root(tmp_path, entry, _REGISTRY_PATH, formats=["CLAUDE.md"], force=True)
     assert results["CLAUDE.md"] == "ok"
     assert rs.SYNC_MARKER in (tmp_path / "CLAUDE.md").read_text(encoding="utf-8")
+
+
+# ------------------------------------- SSOT-LABEL 마커 + 포인터 정본경로 읽기(1단계)
+
+def test_init_pointer_starts_with_label_marker_readable_by_registry(tmp_path):
+    import router_registry as rr
+
+    text = rs.generate_init_pointer({"label": "my-root"}, "CLAUDE.md", _REGISTRY_PATH)
+    assert text.startswith("<!-- SSOT-LABEL: my-root -->\n")
+    f = tmp_path / "CLAUDE.md"
+    f.write_text(text, encoding="utf-8")
+    assert rr.read_ssot_label_marker(f) == "my-root"
+
+
+def test_read_pointer_registry_path_returns_pointed_path(tmp_path):
+    f = tmp_path / "CLAUDE.md"
+    f.write_text(rs.generate_init_pointer({"label": "a"}, "CLAUDE.md", _REGISTRY_PATH), encoding="utf-8")
+    assert rs.read_pointer_registry_path(f) == str(_REGISTRY_PATH)
+
+
+def test_read_pointer_registry_path_none_for_hand_written_or_missing(tmp_path):
+    hand = tmp_path / "CLAUDE.md"
+    hand.write_text("레지스트리: `C:\\x.json`", encoding="utf-8")  # SYNC_MARKER 없음
+    assert rs.read_pointer_registry_path(hand) is None
+    assert rs.read_pointer_registry_path(tmp_path / "nope.md") is None

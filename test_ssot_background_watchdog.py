@@ -593,3 +593,78 @@ def test_uninstall_scheduled_task_calls_subprocess_with_delete_command(monkeypat
     monkeypatch.setattr(watchdog.subprocess, "run", _fake_run)
     watchdog.uninstall_scheduled_task("MyTask")
     assert captured["cmd"] == watchdog.build_schtasks_delete_command("MyTask")
+
+
+# ------------------------------------------- CLAUDE.md 포인터 검증(2026-10-07, 1단계)
+
+def _write_pointer(root, label, registry_path):
+    import router_sync
+
+    (root / "CLAUDE.md").write_text(
+        router_sync.generate_init_pointer({"label": label}, "CLAUDE.md", registry_path), encoding="utf-8"
+    )
+
+
+def test_scan_flags_claude_md_pointing_to_stale_registry(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "README.md").write_text("<!-- SSOT-LABEL: a -->\n\nbody", encoding="utf-8")
+    registry_path = tmp_path / "ssot-roots.json"
+    rr.add_root({"label": "a", "path": str(root)}, registry_path)
+    _write_pointer(root, "a", tmp_path / "old-location" / "ssot-roots.json")
+
+    watchdog.scan_and_queue(registry_path)
+
+    pending = rr.load_pending_actions(registry_path)
+    assert [p["actionType"] for p in pending] == ["modify_claude_md"]
+
+
+def test_scan_claude_md_with_correct_path_and_label_queues_nothing(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "README.md").write_text("<!-- SSOT-LABEL: a -->\n\nbody", encoding="utf-8")
+    registry_path = tmp_path / "ssot-roots.json"
+    rr.add_root({"label": "a", "path": str(root)}, registry_path)
+    _write_pointer(root, "a", registry_path)
+
+    assert watchdog.scan_and_queue(registry_path) == []
+
+
+def test_scan_flags_claude_md_label_marker_mismatch(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "README.md").write_text("<!-- SSOT-LABEL: a -->\n\nbody", encoding="utf-8")
+    registry_path = tmp_path / "ssot-roots.json"
+    rr.add_root({"label": "a", "path": str(root)}, registry_path)
+    _write_pointer(root, "other-label", registry_path)
+
+    watchdog.scan_and_queue(registry_path)
+
+    pending = rr.load_pending_actions(registry_path)
+    assert [p["actionType"] for p in pending] == ["modify_claude_md"]
+
+
+def test_scan_ignores_legacy_claude_md_without_label_marker(tmp_path):
+    """구판 포인터(마커 없음)는 재동기화 전이라 큐잉하지 않는다 — 전 루트 동시 큐 폭증 방지."""
+    import router_sync
+
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "README.md").write_text("<!-- SSOT-LABEL: a -->\n\nbody", encoding="utf-8")
+    registry_path = tmp_path / "ssot-roots.json"
+    rr.add_root({"label": "a", "path": str(root)}, registry_path)
+    legacy = router_sync.generate_init_pointer({"label": "a"}, "CLAUDE.md", registry_path).split("\n", 1)[1]
+    (root / "CLAUDE.md").write_text(legacy, encoding="utf-8")
+
+    assert watchdog.scan_and_queue(registry_path) == []
+
+
+def test_scan_ignores_hand_written_claude_md(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "README.md").write_text("<!-- SSOT-LABEL: a -->\n\nbody", encoding="utf-8")
+    (root / "CLAUDE.md").write_text("레지스트리: `C:\\old.json`", encoding="utf-8")
+    registry_path = tmp_path / "ssot-roots.json"
+    rr.add_root({"label": "a", "path": str(root)}, registry_path)
+
+    assert watchdog.scan_and_queue(registry_path) == []

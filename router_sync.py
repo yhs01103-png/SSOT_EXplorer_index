@@ -17,6 +17,7 @@ classify 쪽에서 이미 하고 있던 것과 같은 분리를 sync 쪽에도 �
 """
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from pathlib import Path
 
@@ -118,6 +119,7 @@ def generate_init_pointer(entry: dict, format_name: str, registry_path: Path) ->
     else:
         web_line = ""
     return (
+        f"<!-- SSOT-LABEL: {entry['label']} -->\n"
         f"# {entry['label']} — SSOT 인덱스 ({format_name} init — {SYNC_MARKER}, "
         "손으로 고치지 말 것)\n\n"
         "이 폴더는 SSOT 레지스트리에 등록되어 있다. 실제 참조조건/인덱싱 규칙은 "
@@ -171,6 +173,23 @@ def generate_full_export_pointer(entry: dict, format_name: str) -> str:
         "---\n"
         f"내보내기: {today} (SSOT Explorer)\n"
     )
+
+
+_POINTER_REGISTRY_RE = re.compile(r"^레지스트리: `([^`]+)`", re.MULTILINE)
+
+
+def read_pointer_registry_path(pointer_file: Path) -> str | None:
+    """SSOT Explorer가 만든 포인터 파일의 `레지스트리: `경로`` 줄을 읽는다 —
+    SYNC_MARKER 없는(손으로 쓴) 파일이나 줄이 없으면 None. 정본이 이전됐는데
+    포인터가 옛 경로를 가리키는 낡음을 워치독이 잡는 데 쓴다."""
+    try:
+        text = pointer_file.read_text(encoding="utf-8-sig", errors="replace")
+    except OSError:
+        return None
+    if SYNC_MARKER not in text:
+        return None
+    m = _POINTER_REGISTRY_RE.search(text)
+    return m.group(1) if m else None
 
 
 def generate_init_claude_md(entry: dict, registry_path: Path) -> str:

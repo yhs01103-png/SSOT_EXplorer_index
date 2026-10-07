@@ -77,6 +77,7 @@ from pathlib import Path
 
 import router_proposals
 import router_registry
+import router_sync
 from router_notify import (  # 2026-09-07 — 토스트 레이어로 이관, 재노출만(아래 참고)
     ToastProviderNotConfigured,
     send_toast,
@@ -206,6 +207,28 @@ def _scan(registry_path: Path) -> list[dict]:
                 {"checkedPath": path_str},
             )
             continue
+
+        # 2026-10-07(1단계) — CLAUDE.md 포인터 검증. 앱이 만든 파일(SYNC_MARKER)만
+        # 대상: (a) 포인터가 가리키는 정본 경로가 실제 레지스트리와 다르면(정본
+        # 이전 후 낡음 — 실측: 6개 루트가 이미 사라진 옛 경로를 가리키고 있었음)
+        # (b) 라벨 마커가 있는데 이 루트 라벨과 다르면. 마커 "없음"은 아직 재동기화
+        # 전인 구판 파일이라 큐잉하지 않는다(전 루트 동시 큐 폭증 방지, D-114).
+        claude_md = router_sync.resolve_claude_md_target(root_path)
+        pointed = router_sync.read_pointer_registry_path(claude_md) if claude_md.is_file() else None
+        if pointed is not None and Path(pointed) != registry_path:
+            queue(
+                "root", label, "modify_claude_md",
+                "CLAUDE.md 포인터의 정본 경로가 실제 레지스트리와 다름(재동기화 필요)",
+                {"claudeMdPath": str(claude_md), "pointedRegistry": pointed, "actualRegistry": str(registry_path)},
+            )
+        elif pointed is not None:
+            claude_marker = router_registry.read_ssot_label_marker(claude_md)
+            if claude_marker is not None and claude_marker != label:
+                queue(
+                    "root", label, "modify_claude_md",
+                    f"CLAUDE.md SSOT-LABEL 마커 불일치(실제: {claude_marker!r})",
+                    {"claudeMdPath": str(claude_md), "expectedLabel": label, "markerFound": claude_marker},
+                )
 
         freshness = router_registry.check_root_readme_freshness(r, README_STALE_DAYS)
 

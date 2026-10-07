@@ -480,7 +480,7 @@ def add_core_snippet(entry: dict, registry_path: Path) -> None:
 # 여기 남기지 않는다(labeledFolders/roots가 lastAudited를 이력 없이
 # 덮어쓰는 것과 같은 원칙, 이력이 필요하면 설계 결정이력 md에 남긴다).
 
-PENDING_ACTION_TYPES = {"create_readme", "modify_readme", "fix_path", "retire", "readme_deleted"}
+PENDING_ACTION_TYPES = {"create_readme", "modify_readme", "modify_claude_md", "fix_path", "retire", "readme_deleted"}
 PENDING_TARGET_TYPES = {"root", "labeledFolder", "subfolder"}
 
 
