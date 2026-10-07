@@ -17,9 +17,12 @@ classify 쪽에서 이미 하고 있던 것과 같은 분리를 sync 쪽에도 �
 """
 from __future__ import annotations
 
+import json
 import re
 from datetime import datetime
 from pathlib import Path
+
+import router_registry
 
 SYNC_MARKER = "SSOT Explorer가 동기화"  # 두 생성 모드(포인터/전체복제) 공통 마커
 
@@ -94,10 +97,133 @@ def resolve_format_target(root: Path, format_name: str) -> Path:
     return FORMAT_TARGETS[format_name]["resolver"](root)
 
 
-def generate_init_pointer(entry: dict, format_name: str, registry_path: Path) -> str:
+# ------------------------------------------------ 이웃(하위 1단) 블록 — 2단계
+#
+# 2026-10-07 — 각 루트의 CLAUDE.md 포인터에 "바로 아래 하위 폴더의 CLAUDE.md"
+# 목록을 생성 블록으로 둔다. 상위 방향은 Claude Code가 cwd부터 최상위까지 전부
+# 자동 로드하므로 안 만들고, 아래 방향(기본은 지연 로드)만 채운다. 하위 폴더는
+# 디스크 1단 스캔으로 찾는다(등록 불필요) — CLAUDE.md가 실제로 있는 폴더만,
+# dot-폴더/NOISE_DIR_NAMES 제외, 최대 MAX_CHILDREN개. 조건 한 줄의 정본은
+# 하위 파일 자신(`<!-- SSOT-WHEN: ... -->`)이고 여기는 복사본일 뿐 — 없으면 첫
+# 제목 줄로 대체. 파일은 새로 만들지 않고 읽기만 한다(P-01).
+
+NEIGHBORS_START = "<!-- SSOT-NEIGHBORS:START -->"
+NEIGHBORS_END = "<!-- SSOT-NEIGHBORS:END -->"
+WHEN_MARKER_PREFIX = "<!-- SSOT-WHEN:"
+MAX_CHILDREN = 10
+_SUMMARY_MAX_CHARS = 80
+
+_POINTER_TOP_RE = re.compile(r"^최상위 CLAUDE\.md: `([^`]+)`", re.MULTILINE)
+
+
+def _is_under_or_equal(target: Path, base: Path) -> bool:
+    try:
+        target.relative_to(base)
+        return True
+    except ValueError:
+        return False
+
+
+def read_roots_readonly(registry_path: Path) -> list[dict]:
+    """router_registry.load_roots와 달리 낙관적 동시성 해시(_last_known_hash)를
+    건드리지 않는 순수 읽기 — GUI가 먼저 읽어둔 해시를 이 호출이 덮어써서
+    나중 저장의 충돌 감지를 무력화하면 안 되므로(sync는 레지스트리를 안 쓴다)."""
+    try:
+        data = json.loads(Path(registry_path).read_bytes().decode("utf-8-sig"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return []
+    roots = data.get("roots", [])
+    return [r for r in roots if isinstance(r, dict) and r.get("path")]
+
+
+def find_top_root(folder: Path, roots: list[dict]) -> dict | None:
+    """folder를 포함(또는 일치)하는 등록 루트 중 가장 바깥쪽 것. 없으면 None."""
+    candidates = [r for r in roots if _is_under_or_equal(folder, Path(r["path"]))]
+    return min(candidates, key=lambda r: len(Path(r["path"]).parts), default=None)
+
+
+def _summarize_claude_md(path: Path) -> str:
+    """하위 CLAUDE.md의 한 줄 요약 — SSOT-WHEN 조건이 있으면 그것, 없으면 첫
+    `# ` 제목(앱이 만든 포인터의 `(… init — …)` 꼬리는 잘라냄), 그것도 없으면
+    파일명. 앞부분 20줄만 읽는다."""
+    heading = ""
+    try:
+        with path.open("r", encoding="utf-8-sig", errors="replace") as fh:
+            for _ in range(20):
+                line = fh.readline()
+                if not line:
+                    break
+                s = line.strip()
+                if s.startswith(WHEN_MARKER_PREFIX) and s.endswith("-->"):
+                    when = s[len(WHEN_MARKER_PREFIX):-len("-->")].strip()
+                    if when:
+                        return when[:_SUMMARY_MAX_CHARS]
+                if not heading and s.startswith("# "):
+                    heading = s[2:].strip()
+    except OSError:
+        pass
+    if heading:
+        if SYNC_MARKER in heading and " (" in heading:
+            heading = heading.split(" (", 1)[0]
+        return heading[:_SUMMARY_MAX_CHARS]
+    return path.name
+
+
+def list_child_claude_mds(folder: Path) -> tuple[list[tuple[str, str]], int]:
+    """folder 바로 아래 하위 폴더 중 CLAUDE.md(플랫 또는 .claude 하위)가 있는
+    것만 [(폴더명, 요약)]으로, 상한 초과분 개수와 함께 돌려준다."""
+    found: list[tuple[str, str]] = []
+    try:
+        children = sorted(
+            (c for c in folder.iterdir()
+             if c.is_dir() and not c.name.startswith(".") and c.name not in router_registry.NOISE_DIR_NAMES),
+            key=lambda c: c.name.lower(),
+        )
+    except OSError:
+        return [], 0
+    for child in children:
+        md = router_registry.find_index_files(child).get("claude.md")
+        if md is not None:
+            found.append((child.name, _summarize_claude_md(md)))
+    return found[:MAX_CHILDREN], max(0, len(found) - MAX_CHILDREN)
+
+
+def generate_neighbors_block(folder: Path) -> str:
+    children, extra = list_child_claude_mds(folder)
+    lines = [NEIGHBORS_START]
+    for name, summary in children:
+        lines.append(f"- 하위: `{name}` — {summary}")
+    if extra:
+        lines.append(f"- 하위: 외 {extra}개(상한 {MAX_CHILDREN}개 초과)")
+    if not children:
+        lines.append("- 하위: (CLAUDE.md가 있는 하위 폴더 없음)")
+    lines.append(NEIGHBORS_END)
+    return "\n".join(lines)
+
+
+def extract_neighbors_block(text: str) -> str | None:
+    start = text.find(NEIGHBORS_START)
+    end = text.find(NEIGHBORS_END, start + 1) if start >= 0 else -1
+    if start < 0 or end < 0:
+        return None
+    return text[start:end + len(NEIGHBORS_END)]
+
+
+def generate_init_pointer(
+    entry: dict,
+    format_name: str,
+    registry_path: Path,
+    *,
+    roots: list[dict] | None = None,
+    folder: Path | None = None,
+) -> str:
     """평소 모드 — 순수 포인터. 어떤 포맷(CLAUDE.md/AGENTS.md/Cursor/Windsurf 등)
     이든 내용은 동일 — 파일명만 다르다. 레지스트리가 곧 SSOT라 내용을 여기
-    박아넣지 않는다(중복 없음)."""
+    박아넣지 않는다(중복 없음).
+
+    `roots`와 `folder`가 둘 다 주어지고 포맷이 CLAUDE.md면 2단계 확장판 — 최상위가
+    아닌 루트는 레지스트리 대신 최상위 CLAUDE.md를 가리키고(정본 경로는 최상위
+    1곳에만), "항상 먼저" 지시와 하위 1단 이웃 블록이 붙는다."""
     today = datetime.now().strftime("%Y-%m-%d")
     has_readme_cond = bool((entry.get("readmeReferenceCondition") or "").strip())
     readme_line = (
@@ -118,19 +244,38 @@ def generate_init_pointer(entry: dict, format_name: str, registry_path: Path) ->
         web_line = f"웹 아티팩트(참고, 정본 아님): {web_url}\n"
     else:
         web_line = ""
+    extended = roots is not None and folder is not None and format_name == "CLAUDE.md"
+    top = find_top_root(folder, roots) if extended else None
+    is_top = top is None or Path(top["path"]) == folder
+    if extended and not is_top:
+        rules_where = "최상위 CLAUDE.md(아래 경로)가 가리키는 레지스트리에서"
+        source_line = f"최상위 CLAUDE.md: `{resolve_claude_md_target(Path(top['path']))}`\n"
+    else:
+        rules_where = "항상 아래 레지스트리 파일에서"
+        source_line = f"레지스트리: `{registry_path}`\n"
+    extended_lines = ""
+    if extended:
+        first = "" if is_top else "최상위 CLAUDE.md와 "
+        extended_lines = (
+            f"\n항상 먼저: {first}이 폴더의 README.md(있으면)를 읽을 것.\n"
+            "하위 폴더는 아래 목록의 조건에 해당할 때만 그 CLAUDE.md를 읽고, 거기서 "
+            "다시 조건에 맞는 하위만 따라간다.\n\n"
+            f"{generate_neighbors_block(folder)}\n"
+        )
     return (
         f"<!-- SSOT-LABEL: {entry['label']} -->\n"
         f"# {entry['label']} — SSOT 인덱스 ({format_name} init — {SYNC_MARKER}, "
         "손으로 고치지 말 것)\n\n"
         "이 폴더는 SSOT 레지스트리에 등록되어 있다. 실제 참조조건/인덱싱 규칙은 "
-        "항상 아래 레지스트리 파일에서 확인한다 — 이 파일은 포인터일 뿐, 내용을 "
+        f"{rules_where} 확인한다 — 이 파일은 포인터일 뿐, 내용을 "
         "여기 복붙하지 않는다. CLAUDE.md/AGENTS.md/Cursor/Windsurf 등 여러 AI 툴 "
         "포맷 전부 같은 레지스트리 항목에서 나온 동일 내용이다 — 툴마다 따로 안 "
         "써도 됨.\n\n"
-        f"레지스트리: `{registry_path}`\n"
+        f"{source_line}"
         f"이 폴더의 항목: label == \"{entry['label']}\"\n"
         f"{web_line}"
-        f"{readme_line}\n"
+        f"{readme_line}"
+        f"{extended_lines}\n"
         "---\n"
         f"동기화: {today} (SSOT Explorer)\n"
     )
@@ -192,6 +337,61 @@ def read_pointer_registry_path(pointer_file: Path) -> str | None:
     return m.group(1) if m else None
 
 
+def check_claude_md_pointer(root_path: Path, entry: dict, roots: list[dict], registry_path: Path) -> list[dict]:
+    """루트의 CLAUDE.md 포인터가 현재 상태와 맞는지 읽기 전용으로 검사해 문제
+    목록 [{note, evidence}]을 돌려준다(워치독이 큐잉에 사용). 앱이 만든 파일
+    (SYNC_MARKER)만 대상 — 손으로 쓴 파일은 건드리지도 판정하지도 않는다.
+
+    - 라벨 마커가 있는데 이 루트 라벨과 다름
+    - 정본 경로 낡음: 최상위 루트는 `레지스트리:` 줄이 실제 레지스트리와 다름,
+      그 외 루트는 `최상위 CLAUDE.md:` 줄이 실제 최상위 파일과 다름(구판처럼
+      `레지스트리:` 줄을 가진 비최상위는 그 줄을 실제 레지스트리와 비교)
+    - 이웃 블록 낡음: 블록이 있는(2단계 이후) 파일만, 지금 디스크 1단 스캔
+      결과와 다름. 블록이 없는 구판 파일은 재동기화 전이라 판정하지 않는다."""
+    target = resolve_claude_md_target(root_path)
+    try:
+        text = target.read_text(encoding="utf-8-sig", errors="replace")
+    except OSError:
+        return []
+    if SYNC_MARKER not in text:
+        return []
+    label = entry.get("label", "")
+    issues: list[dict] = []
+    base = {"claudeMdPath": str(target)}
+
+    marker = router_registry.read_ssot_label_marker(target)
+    if marker is not None and marker != label:
+        issues.append({
+            "note": f"CLAUDE.md SSOT-LABEL 마커 불일치(실제: {marker!r})",
+            "evidence": {**base, "expectedLabel": label, "markerFound": marker},
+        })
+
+    top = find_top_root(root_path, roots)
+    is_top = top is None or Path(top["path"]) == root_path
+    top_m = _POINTER_TOP_RE.search(text)
+    reg_m = _POINTER_REGISTRY_RE.search(text)
+    if not is_top and top_m:
+        expected_top = resolve_claude_md_target(Path(top["path"]))
+        if Path(top_m.group(1)) != expected_top:
+            issues.append({
+                "note": "CLAUDE.md 포인터의 최상위 CLAUDE.md 경로가 실제와 다름(재동기화 필요)",
+                "evidence": {**base, "pointedTop": top_m.group(1), "actualTop": str(expected_top)},
+            })
+    elif reg_m and Path(reg_m.group(1)) != Path(registry_path):
+        issues.append({
+            "note": "CLAUDE.md 포인터의 정본 경로가 실제 레지스트리와 다름(재동기화 필요)",
+            "evidence": {**base, "pointedRegistry": reg_m.group(1), "actualRegistry": str(registry_path)},
+        })
+
+    actual_block = extract_neighbors_block(text)
+    if actual_block is not None and actual_block != generate_neighbors_block(root_path):
+        issues.append({
+            "note": "CLAUDE.md 이웃(하위 1단) 블록이 실제 폴더 상태와 다름(재동기화 필요)",
+            "evidence": {**base},
+        })
+    return issues
+
+
 def generate_init_claude_md(entry: dict, registry_path: Path) -> str:
     """하위호환 wrapper — CLAUDE.md는 generate_init_pointer의 특수 케이스."""
     return generate_init_pointer(entry, "CLAUDE.md", registry_path)
@@ -246,7 +446,13 @@ def needs_confirmation(root_path: Path, format_name: str) -> bool:
 
 
 def write_one_format(
-    root_path: Path, entry: dict, format_name: str, registry_path: Path, *, force: bool = False
+    root_path: Path,
+    entry: dict,
+    format_name: str,
+    registry_path: Path,
+    *,
+    force: bool = False,
+    roots: list[dict] | None = None,
 ) -> str:
     """`RESULT_ICONS`의 키 중 하나를 반환한다: ok/skip/skip-legacy/fail.
     `needs_confirmation()`은 이 함수가 호출하지 않는다 — 순서는 호출자
@@ -262,7 +468,9 @@ def write_one_format(
             return "skip"
     try:
         target.parent.mkdir(parents=True, exist_ok=True)  # .cursor/rules 등 신규 디렉토리
-        body = info.get("frontmatter", "") + generate_init_pointer(entry, format_name, registry_path)
+        body = info.get("frontmatter", "") + generate_init_pointer(
+            entry, format_name, registry_path, roots=roots, folder=root_path
+        )
         target.write_text(body, encoding="utf-8")
         return "ok"
     except OSError:
@@ -286,10 +494,11 @@ def sync_root(
     쓰인다. 이 함수 자체는 확인을 어떻게 받을지 전혀 모른다 — GUI 의존성
     없음(D-068)."""
     targets = formats if formats is not None else list(FORMAT_TARGETS)
+    roots = read_roots_readonly(registry_path)
     results: dict[str, str] = {}
     for fmt in targets:
         if not force and needs_confirmation(root_path, fmt):
             results[fmt] = "needs-confirmation"
             continue
-        results[fmt] = write_one_format(root_path, entry, fmt, registry_path, force=force)
+        results[fmt] = write_one_format(root_path, entry, fmt, registry_path, force=force, roots=roots)
     return results

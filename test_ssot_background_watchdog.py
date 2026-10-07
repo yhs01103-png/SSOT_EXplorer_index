@@ -668,3 +668,25 @@ def test_scan_ignores_hand_written_claude_md(tmp_path):
     rr.add_root({"label": "a", "path": str(root)}, registry_path)
 
     assert watchdog.scan_and_queue(registry_path) == []
+
+
+def test_scan_flags_stale_neighbors_block_once(tmp_path):
+    """2단계 — 이웃 블록이 있는 CLAUDE.md는 하위 폴더가 늘면 modify_claude_md 1건만 큐잉."""
+    import router_sync
+
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "README.md").write_text("<!-- SSOT-LABEL: a -->\n\nbody", encoding="utf-8")
+    registry_path = tmp_path / "ssot-roots.json"
+    rr.add_root({"label": "a", "path": str(root)}, registry_path)
+    entry = rr.load_roots(registry_path)[0]
+    router_sync.sync_root(root, entry, registry_path, formats=["CLAUDE.md"])
+    assert watchdog.scan_and_queue(registry_path) == []
+
+    (root / "sub").mkdir()
+    (root / "sub" / "CLAUDE.md").write_text("# Sub\n", encoding="utf-8")
+    watchdog.scan_and_queue(registry_path)
+    watchdog.scan_and_queue(registry_path)  # 두 번째 스캔은 중복 큐잉 안 함
+
+    pending = rr.load_pending_actions(registry_path)
+    assert [p["actionType"] for p in pending] == ["modify_claude_md"]

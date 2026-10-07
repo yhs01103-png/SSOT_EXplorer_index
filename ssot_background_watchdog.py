@@ -197,7 +197,8 @@ def _scan(registry_path: Path) -> list[dict]:
             "requestId": request_id,
         })
 
-    for r in router_registry.load_roots(registry_path):
+    all_roots = router_registry.load_roots(registry_path)
+    for r in all_roots:
         label = r.get("label", "")
         path_str = r.get("path", "")
         root_path = Path(path_str)
@@ -208,27 +209,13 @@ def _scan(registry_path: Path) -> list[dict]:
             )
             continue
 
-        # 2026-10-07(1단계) — CLAUDE.md 포인터 검증. 앱이 만든 파일(SYNC_MARKER)만
-        # 대상: (a) 포인터가 가리키는 정본 경로가 실제 레지스트리와 다르면(정본
-        # 이전 후 낡음 — 실측: 6개 루트가 이미 사라진 옛 경로를 가리키고 있었음)
-        # (b) 라벨 마커가 있는데 이 루트 라벨과 다르면. 마커 "없음"은 아직 재동기화
-        # 전인 구판 파일이라 큐잉하지 않는다(전 루트 동시 큐 폭증 방지, D-114).
-        claude_md = router_sync.resolve_claude_md_target(root_path)
-        pointed = router_sync.read_pointer_registry_path(claude_md) if claude_md.is_file() else None
-        if pointed is not None and Path(pointed) != registry_path:
-            queue(
-                "root", label, "modify_claude_md",
-                "CLAUDE.md 포인터의 정본 경로가 실제 레지스트리와 다름(재동기화 필요)",
-                {"claudeMdPath": str(claude_md), "pointedRegistry": pointed, "actualRegistry": str(registry_path)},
-            )
-        elif pointed is not None:
-            claude_marker = router_registry.read_ssot_label_marker(claude_md)
-            if claude_marker is not None and claude_marker != label:
-                queue(
-                    "root", label, "modify_claude_md",
-                    f"CLAUDE.md SSOT-LABEL 마커 불일치(실제: {claude_marker!r})",
-                    {"claudeMdPath": str(claude_md), "expectedLabel": label, "markerFound": claude_marker},
-                )
+        # 2026-10-07 — CLAUDE.md 포인터 검증(1단계: 라벨 마커/정본 경로, 2단계:
+        # 최상위 포인터/이웃 블록). 앱이 만든 파일(SYNC_MARKER)만 대상이고, 마커/
+        # 블록이 아직 없는 구판 파일은 판정하지 않는다 — 재동기화 전에 전 루트가
+        # 한꺼번에 큐잉돼 큐가 폭증하는 걸 막기 위해서(D-114). 여러 문제여도
+        # 같은 target+action은 _already_queued로 1건만 큐잉된다.
+        for issue in router_sync.check_claude_md_pointer(root_path, r, all_roots, registry_path):
+            queue("root", label, "modify_claude_md", issue["note"], issue["evidence"])
 
         freshness = router_registry.check_root_readme_freshness(r, README_STALE_DAYS)
 

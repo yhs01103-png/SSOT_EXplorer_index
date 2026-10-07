@@ -260,3 +260,141 @@ def test_read_pointer_registry_path_none_for_hand_written_or_missing(tmp_path):
     hand.write_text("레지스트리: `C:\\x.json`", encoding="utf-8")  # SYNC_MARKER 없음
     assert rs.read_pointer_registry_path(hand) is None
     assert rs.read_pointer_registry_path(tmp_path / "nope.md") is None
+
+
+# ------------------------------------------------ 이웃(하위 1단) 블록 — 2단계
+
+def _md(folder, text="# t\n", nested=False):
+    base = folder / ".claude" if nested else folder
+    base.mkdir(parents=True, exist_ok=True)
+    (base / "CLAUDE.md").write_text(text, encoding="utf-8")
+
+
+def test_list_child_claude_mds_only_existing_one_level_skipping_noise(tmp_path):
+    _md(tmp_path / "a", "<!-- SSOT-WHEN: 서버 작업일 때 -->\n# A\n")
+    _md(tmp_path / "b", "# B 제목\n", nested=True)
+    (tmp_path / "c").mkdir()
+    _md(tmp_path / ".hidden")
+    _md(tmp_path / "node_modules")
+    _md(tmp_path / "a" / "deep")  # 2단 아래는 안 본다
+
+    children, extra = rs.list_child_claude_mds(tmp_path)
+
+    assert children == [("a", "서버 작업일 때"), ("b", "B 제목")]
+    assert extra == 0
+
+
+def test_list_child_claude_mds_caps_at_max_children(tmp_path):
+    for i in range(rs.MAX_CHILDREN + 2):
+        _md(tmp_path / f"f{i:02d}")
+
+    children, extra = rs.list_child_claude_mds(tmp_path)
+
+    assert len(children) == rs.MAX_CHILDREN
+    assert extra == 2
+
+
+def test_summary_strips_pointer_tail_from_generated_heading(tmp_path):
+    _md(tmp_path / "x", f"# x — SSOT 인덱스 (CLAUDE.md init — {rs.SYNC_MARKER}, 손으로 고치지 말 것)\n")
+    (_, summary), = rs.list_child_claude_mds(tmp_path)[0]
+    assert summary == "x — SSOT 인덱스"
+
+
+def test_find_top_root_returns_outermost_containing_root(tmp_path):
+    roots = [
+        {"label": "inner", "path": str(tmp_path / "a" / "b")},
+        {"label": "outer", "path": str(tmp_path / "a")},
+        {"label": "other", "path": str(tmp_path / "z")},
+    ]
+    assert rs.find_top_root(tmp_path / "a" / "b" / "c", roots)["label"] == "outer"
+    assert rs.find_top_root(tmp_path / "q", roots) is None
+
+
+def _two_level_setup(tmp_path):
+    top = tmp_path / "top"
+    inner = top / "inner"
+    _md(inner, "<!-- SSOT-WHEN: 안쪽 작업일 때 -->\n# Inner\n")
+    top.mkdir(exist_ok=True)
+    reg = tmp_path / "ssot-roots.json"
+    roots = [
+        {"label": "top", "path": str(top)},
+        {"label": "inner", "path": str(inner)},
+    ]
+    import json
+    reg.write_text(json.dumps({"roots": roots}), encoding="utf-8")
+    return top, inner, reg, roots
+
+
+def test_extended_pointer_top_root_keeps_registry_line_and_lists_children(tmp_path):
+    top, inner, reg, roots = _two_level_setup(tmp_path)
+    text = rs.generate_init_pointer(roots[0], "CLAUDE.md", reg, roots=roots, folder=top)
+    assert f"레지스트리: `{reg}`" in text
+    assert "최상위 CLAUDE.md:" not in text
+    assert "항상 먼저: 이 폴더의 README.md" in text
+    assert "- 하위: `inner` — 안쪽 작업일 때" in text
+    assert rs.NEIGHBORS_START in text and rs.NEIGHBORS_END in text
+
+
+def test_extended_pointer_non_top_points_to_top_claude_md_not_registry(tmp_path):
+    top, inner, reg, roots = _two_level_setup(tmp_path)
+    _md(top)  # 최상위 CLAUDE.md가 있어야 경로가 의미 있음
+    text = rs.generate_init_pointer(roots[1], "CLAUDE.md", reg, roots=roots, folder=inner)
+    assert f"최상위 CLAUDE.md: `{top / 'CLAUDE.md'}`" in text
+    assert "레지스트리: `" not in text
+    assert "항상 먼저: 최상위 CLAUDE.md와 이 폴더의 README.md" in text
+    assert "(CLAUDE.md가 있는 하위 폴더 없음)" in text
+
+
+def test_extended_pointer_not_applied_to_other_formats(tmp_path):
+    top, inner, reg, roots = _two_level_setup(tmp_path)
+    text = rs.generate_init_pointer(roots[1], "AGENTS.md", reg, roots=roots, folder=inner)
+    assert rs.NEIGHBORS_START not in text
+    assert f"레지스트리: `{reg}`" in text
+
+
+def test_sync_root_writes_extended_pointer_with_children(tmp_path):
+    top, inner, reg, roots = _two_level_setup(tmp_path)
+    assert rs.sync_root(top, roots[0], reg, formats=["CLAUDE.md"]) == {"CLAUDE.md": "ok"}
+    assert "- 하위: `inner`" in (top / "CLAUDE.md").read_text(encoding="utf-8")
+
+
+def test_read_roots_readonly_does_not_touch_occ_hash(tmp_path):
+    import router_registry as rr
+
+    top, inner, reg, roots = _two_level_setup(tmp_path)
+    rr._last_known_hash[str(reg)] = "sentinel"
+    assert len(rs.read_roots_readonly(reg)) == 2
+    assert rr._last_known_hash[str(reg)] == "sentinel"
+
+
+def test_check_claude_md_pointer_clean_after_sync_then_flags_new_child(tmp_path):
+    top, inner, reg, roots = _two_level_setup(tmp_path)
+    rs.sync_root(top, roots[0], reg, formats=["CLAUDE.md"])
+    assert rs.check_claude_md_pointer(top, roots[0], roots, reg) == []
+
+    _md(top / "newchild", "# New\n")
+    issues = rs.check_claude_md_pointer(top, roots[0], roots, reg)
+    assert [i["note"] for i in issues] == ["CLAUDE.md 이웃(하위 1단) 블록이 실제 폴더 상태와 다름(재동기화 필요)"]
+
+
+def test_check_claude_md_pointer_flags_stale_top_path_for_non_top(tmp_path):
+    top, inner, reg, roots = _two_level_setup(tmp_path)
+    (inner / "CLAUDE.md").unlink()  # 손으로 쓴 파일이면 sync가 보호 규칙으로 건너뛴다
+    assert rs.sync_root(inner, roots[1], reg, formats=["CLAUDE.md"]) == {"CLAUDE.md": "ok"}
+    target = rs.resolve_claude_md_target(inner)
+    text = target.read_text(encoding="utf-8").replace(str(top / "CLAUDE.md"), str(tmp_path / "moved" / "CLAUDE.md"))
+    target.write_text(text, encoding="utf-8")
+
+    issues = rs.check_claude_md_pointer(inner, roots[1], roots, reg)
+
+    assert any("최상위 CLAUDE.md 경로가 실제와 다름" in i["note"] for i in issues)
+
+
+def test_check_claude_md_pointer_ignores_v1_pointer_without_block_or_hand_written(tmp_path):
+    top, inner, reg, roots = _two_level_setup(tmp_path)
+    (top / "CLAUDE.md").write_text(rs.generate_init_pointer(roots[0], "CLAUDE.md", reg), encoding="utf-8")
+    _md(top / "newchild", "# New\n")  # v1엔 블록이 없으니 하위가 늘어도 판정 안 함
+    assert rs.check_claude_md_pointer(top, roots[0], roots, reg) == []
+
+    (top / "CLAUDE.md").write_text("손으로 쓴 파일", encoding="utf-8")
+    assert rs.check_claude_md_pointer(top, roots[0], roots, reg) == []
