@@ -2,6 +2,8 @@
 
 # SSOT Explorer
 
+레이어 적용 수준: L2 (정의: `Plug_In_Global/.claude/레이어_분리_방침.md` — 미등록 프로젝트는 README에서 선언)
+
 [![tests](https://github.com/yhs01103-png/SSOT_EXplorer_index/actions/workflows/tests.yml/badge.svg)](https://github.com/yhs01103-png/SSOT_EXplorer_index/actions/workflows/tests.yml)
 [![coverage](https://img.shields.io/badge/coverage-80%25-brightgreen.svg)](.github/workflows/tests.yml)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
