@@ -228,6 +228,28 @@ def extract_neighbors_block(text: str) -> str | None:
     return text[start:end + len(NEIGHBORS_END)]
 
 
+LAYER_LEVELS = ("L1", "L2", "L3")
+LAYER_LINE_PREFIX = "레이어 적용 수준:"
+_LAYER_LINE_RE = re.compile(rf"^{LAYER_LINE_PREFIX} (\S+)", re.MULTILINE)
+
+
+def layer_level_of(entry: dict) -> str | None:
+    """레지스트리 `layerLevel`(D-121)을 L1|L2|L3로 정규화 — 빈 값/허용 외 값은
+    None(미선언 = 레이어_분리_방침.md 기본 L2, 포인터에 줄을 찍지 않는다)."""
+    lv = (entry.get("layerLevel") or "").strip().upper()
+    return lv if lv in LAYER_LEVELS else None
+
+
+def layer_level_line(entry: dict) -> str:
+    lv = layer_level_of(entry)
+    if lv is None:
+        return ""
+    return (
+        f"{LAYER_LINE_PREFIX} {lv} (정의: `레이어_분리_방침.md` — 물리 분리 강도만 "
+        "바뀌고 전 수준 불변 규칙은 동일)\n"
+    )
+
+
 def generate_init_pointer(
     entry: dict,
     format_name: str,
@@ -295,6 +317,7 @@ def generate_init_pointer(
         "써도 됨.\n\n"
         f"{source_line}"
         f"이 폴더의 항목: label == \"{entry['label']}\"\n"
+        f"{layer_level_line(entry)}"
         f"{web_line}"
         f"{readme_line}"
         f"{extended_lines}\n"
@@ -316,6 +339,8 @@ def generate_full_export_pointer(entry: dict, format_name: str) -> str:
     is_web_primary = entry.get("primarySource") == "web"
     web_section = ""
     web_warning = ""
+    layer_line = layer_level_line(entry)
+    layer_section = f"{layer_line}\n" if layer_line else ""
     if web_url and is_web_primary:
         web_section = f"\n## 웹 아티팩트\n\n**유일한 정본**: {web_url}\n"
         # O-001: 로컬이 정본이 아닌데 "완전판"으로 내보내면 스냅샷이 금방
@@ -333,6 +358,7 @@ def generate_full_export_pointer(entry: dict, format_name: str) -> str:
         "이 파일은 SSOT 레지스트리에서 전체 내보내기(export)로 생성됐다 — 레지스트리나 "
         "SSOT Explorer 없이도 이 파일 하나만으로 완결된다.\n\n"
         f"{web_warning}"
+        f"{layer_section}"
         "## 참조 조건\n\n"
         f"{condition}\n"
         f"{readme_section}"
@@ -403,6 +429,14 @@ def check_claude_md_pointer(root_path: Path, entry: dict, roots: list[dict], reg
         issues.append({
             "note": "CLAUDE.md 포인터의 정본 경로가 실제 레지스트리와 다름(재동기화 필요)",
             "evidence": {**base, "pointedRegistry": reg_m.group(1), "actualRegistry": str(registry_path)},
+        })
+
+    layer_m = _LAYER_LINE_RE.search(text)
+    file_layer = layer_m.group(1) if layer_m else None
+    if file_layer != layer_level_of(entry):  # D-121 — 레지스트리 layerLevel과 포인터 줄 불일치
+        issues.append({
+            "note": "CLAUDE.md 레이어 적용 수준 줄이 레지스트리 layerLevel과 다름(재동기화 필요)",
+            "evidence": {**base, "registryLayerLevel": layer_level_of(entry), "fileLayerLevel": file_layer},
         })
 
     actual_block = extract_neighbors_block(text)

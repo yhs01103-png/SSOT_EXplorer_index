@@ -436,3 +436,36 @@ def test_check_flags_when_condition_drift_between_registry_and_file(tmp_path):
     roots[1]["whenCondition"] = "새로 정한 조건"
     notes = [i["note"] for i in rs.check_claude_md_pointer(inner, roots[1], roots, reg)]
     assert any("SSOT-WHEN 조건이 레지스트리 whenCondition과 다름" in n for n in notes)
+
+
+# ------------------------------------------------ layerLevel(D-121, 레지스트리 → 포인터 한 줄)
+
+def test_pointer_renders_layer_level_line_in_every_format(tmp_path):
+    top, inner, reg, roots = _two_level_setup(tmp_path)
+    roots[0]["layerLevel"] = "l3"  # 대소문자 정규화
+    for fmt in ("CLAUDE.md", "AGENTS.md"):
+        text = rs.generate_init_pointer(roots[0], fmt, reg, roots=roots, folder=top)
+        assert "레이어 적용 수준: L3 " in text
+    assert "레이어 적용 수준: L3 " in rs.generate_full_export_pointer(roots[0], "CLAUDE.md")
+
+
+def test_pointer_omits_layer_line_when_undeclared_or_invalid(tmp_path):
+    top, inner, reg, roots = _two_level_setup(tmp_path)
+    for value in ("", "L9", None):
+        roots[0]["layerLevel"] = value
+        assert rs.LAYER_LINE_PREFIX not in rs.generate_init_pointer(roots[0], "CLAUDE.md", reg, roots=roots, folder=top)
+        assert rs.LAYER_LINE_PREFIX not in rs.generate_full_export_pointer(roots[0], "CLAUDE.md")
+
+
+def test_check_flags_layer_level_drift_between_registry_and_file(tmp_path):
+    top, inner, reg, roots = _two_level_setup(tmp_path)
+    (inner / "CLAUDE.md").unlink()
+    rs.sync_root(inner, roots[1], reg, formats=["CLAUDE.md"])
+    assert rs.check_claude_md_pointer(inner, roots[1], roots, reg) == []  # 미선언 + 줄 없음 = 정상
+
+    roots[1]["layerLevel"] = "L1"
+    notes = [i["note"] for i in rs.check_claude_md_pointer(inner, roots[1], roots, reg)]
+    assert any("레이어 적용 수준 줄이 레지스트리 layerLevel과 다름" in n for n in notes)
+
+    rs.sync_root(inner, roots[1], reg, formats=["CLAUDE.md"])
+    assert rs.check_claude_md_pointer(inner, roots[1], roots, reg) == []

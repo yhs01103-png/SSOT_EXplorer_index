@@ -100,6 +100,9 @@ REGISTRY_SCHEMA = {
                     # 2026-10-07 — 부모 CLAUDE.md의 하위 목록에 뜨는 한 줄 "언제 들어갈지"
                     # 조건. 생성되는 포인터 맨 위 `<!-- SSOT-WHEN: ... -->`로 나간다.
                     "whenCondition": {"type": "string"},
+                    # 2026-11-01(D-121) — 레이어_분리_방침.md v2.7 "레이어 적용
+                    # 수준". 포인터에 "레이어 적용 수준: Lx" 줄로 렌더, 빈 값=미선언(L2).
+                    "layerLevel": {"type": "string", "enum": ["", "L1", "L2", "L3"]},
                     "dependsOnDocs": {"type": "array", "items": {"type": "string"}},
                     # 2026-08-17(D-058, O-013) — 액션 레지스트리. trigger는
                     # fnmatch 글롭(예: "*/productized/*"), policy는 호출한

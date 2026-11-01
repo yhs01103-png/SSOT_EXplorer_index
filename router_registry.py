@@ -101,6 +101,7 @@ def load_roots(registry_path: Path) -> list[dict]:
         r.setdefault("lastAudited", "")
         r.setdefault("previousLabels", [])
         r.setdefault("whenCondition", "")  # 2026-10-07 — 부모 CLAUDE.md 하위 목록의 한 줄 조건
+        r.setdefault("layerLevel", "")  # 2026-11-01(D-121) — 레이어 적용 수준 L1|L2|L3, 빈 값=미선언(L2)
     return roots
 
 
