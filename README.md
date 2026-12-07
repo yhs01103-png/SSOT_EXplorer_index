@@ -152,7 +152,10 @@ ssot classify "이 텍스트가 어디 것인지"  # 기본은 빠른 1단계(�
 ssot classify "..." --full             # 6단계 전체(시맨틱 포함, 느릴 수 있음)
 ssot sync <label>                      # CLAUDE.md/AGENTS.md/Cursor/Windsurf 동시 갱신
 ssot init [path]                       # 등록 후보 폴더만 나열(자동 등록 안 함)
+ssot doc-check <파일|폴더>...           # 문서 글자 수 한도(레지스트리 docCheck.rules)·백틱 경로 검사(D-122)
 ```
+
+`doc-check`는 PostToolUse 훅(`~/.claude/hooks/ssot_index_reminder.py`)도 부른다. 등록 루트 밑 문서를 Write/Edit하면 자동으로 검사하고, 문제가 있을 때만 `[문서 검사]`로 알린다. 한도를 바꾸거나 새 문서에 한도를 걸 때는 코드가 아니라 레지스트리 `docCheck.rules`(`glob`·`limit`·`exclude`, 위에서부터 처음 맞는 규칙 하나)를 고친다. 경로는 구분자가 있는 백틱 토큰만 본다. 첫 폴더가 문서 상위 어디에도 없는 예시 경로, `레거시_이관`·`이관` 보관본, git이 무시하는 로컬 파일은 건너뛴다.
 
 기능별로 선택 설치 가능(전부 선택지 `[all]`이면 GUI+시맨틱+MCP 전부):
 

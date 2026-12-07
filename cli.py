@@ -34,6 +34,7 @@ import json
 import sys
 from pathlib import Path
 
+import doc_check
 import router_classifier
 import router_orchestrator
 import router_proposals
@@ -409,6 +410,24 @@ def _cmd_list(args: argparse.Namespace) -> int:
     return 0
 
 
+# -------------------------------------------------------------------- doc-check
+
+def _cmd_doc_check(args: argparse.Namespace) -> int:
+    registry_path = Path(args.registry) if args.registry else _default_registry_path()
+    issues = doc_check.check_paths([Path(p) for p in args.paths], doc_check.load_rules(registry_path))
+    if args.json:
+        print(json.dumps(
+            [{"file": str(i.file), "kind": i.kind, "target": i.target, "hint": i.hint} for i in issues],
+            ensure_ascii=False, indent=2,
+        ))
+    else:
+        for i in issues:
+            print(doc_check.format_issue(i))
+        if not issues:
+            print("문제 없음.")
+    return 1 if issues else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="ssot", description="SSOT_Explorer — GUI 없이 분류/동기화/등록")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -509,6 +528,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_list.add_argument("--registry", default=None, help="ssot-roots.json 경로(생략 시 기본 위치)")
     p_list.add_argument("--json", action="store_true", help="JSON으로 출력")
     p_list.set_defaults(func=_cmd_list)
+
+    p_doc = sub.add_parser("doc-check", help="문서 글자 수 한도(레지스트리 docCheck.rules)와 백틱 경로 생존 검사(D-122)")
+    p_doc.add_argument("paths", nargs="+", help="검사할 파일 또는 폴더(폴더면 하위 .md 전부)")
+    p_doc.add_argument("--registry", default=None, help="ssot-roots.json 경로(생략 시 기본 위치)")
+    p_doc.add_argument("--json", action="store_true", help="JSON으로 출력")
+    p_doc.set_defaults(func=_cmd_doc_check)
 
     return parser
 

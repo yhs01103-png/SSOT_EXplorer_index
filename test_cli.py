@@ -518,3 +518,23 @@ def test_cli_when_unknown_label_fails(tmp_path, capsys):
     reg = tmp_path / "ssot-roots.json"
     reg.write_text(json.dumps({"roots": []}), encoding="utf-8")
     assert cli.main(["when", "nope", "x", "--registry", str(reg)]) == 1
+
+
+def test_doc_check_reports_limit_from_registry_and_broken_path(tmp_path, capsys):
+    registry = _registry(tmp_path)
+    registry.write_text(
+        json.dumps({"roots": [], "docCheck": {"rules": [{"glob": "**/인수인계/*.md", "limit": 3}]}}),
+        encoding="utf-8",
+    )
+    (tmp_path / ".git").mkdir()
+    doc = tmp_path / "인수인계" / "a.md"
+    doc.parent.mkdir()
+    doc.write_text("`인수인계/없음.md`", encoding="utf-8")
+
+    assert cli.main(["doc-check", str(doc), "--registry", str(registry)]) == 1
+    out = capsys.readouterr().out
+    assert "한도 3자" in out and "경로 없음 `인수인계/없음.md`" in out
+
+    doc.write_text("ok", encoding="utf-8")
+    assert cli.main(["doc-check", str(tmp_path), "--registry", str(registry), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == []
