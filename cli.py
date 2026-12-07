@@ -232,6 +232,9 @@ def _cmd_state_check(args: argparse.Namespace) -> int:
         return 0
     lines = ssot_state.format_report(report, max_lines=args.max_lines)
     print("\n".join(lines) if lines else "변경 없음.")
+    if args.doc_watch:  # P-04 — 세션 훅이 프로세스 하나로 문서 검사까지 받는다
+        print(DOC_WATCH_SEPARATOR)
+        print(_doc_watch_text(ssot_state.check_doc_watch(registry_path, db_path)))
     return 0
 
 
@@ -428,6 +431,14 @@ def _cmd_doc_check(args: argparse.Namespace) -> int:
     return 1 if issues else 0
 
 
+DOC_WATCH_SEPARATOR = "--- doc-watch ---"
+
+
+def _doc_watch_text(found: list[dict]) -> str:
+    lines = [i["text"] for f in found for i in f["issues"]]
+    return "\n".join(lines) if lines else "문제 없음."
+
+
 def _cmd_doc_watch(args: argparse.Namespace) -> int:
     """D-123 — 감시 목록에서 바뀐 문서만 검사한다(세션 시작 훅용, 빠름). --refresh면 목록부터 다시 찾는다(워치독과 같은 전체 탐색)."""
     registry_path, db_path = _state_paths(args)
@@ -438,8 +449,7 @@ def _cmd_doc_watch(args: argparse.Namespace) -> int:
     except ValueError as e:  # DB가 다른 레지스트리 전용
         print(str(e), file=sys.stderr)
         return 1
-    lines = [i["text"] for f in found for i in f["issues"]]
-    print("\n".join(lines) if lines else "문제 없음.")
+    print(_doc_watch_text(found))
     return 0
 
 
@@ -521,6 +531,10 @@ def build_parser() -> argparse.ArgumentParser:
     _add_state_args(p_state_check)
     p_state_check.add_argument("--json", action="store_true", help="JSON으로 출력")
     p_state_check.add_argument("--max-lines", type=int, default=8, help="표시할 최대 줄 수")
+    p_state_check.add_argument(
+        "--doc-watch", action="store_true",
+        help=f"문서 검사(doc-watch)도 같이 — 출력 끝에 '{DOC_WATCH_SEPARATOR}' 줄 뒤로 붙는다(세션 훅용, P-04)",
+    )
     p_state_check.set_defaults(func=_cmd_state_check)
 
     p_state_ack = sub.add_parser("state-ack", help="쌓인 변경을 전부 확인 처리")

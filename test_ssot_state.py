@@ -313,3 +313,17 @@ def test_cli_doc_watch_refresh_then_reports(env, capsys):
     assert cli.main(args + ["--refresh"]) == 0
     out = capsys.readouterr().out
     assert "인수인계.md" in out and "한도 5자" in out
+
+
+def test_cli_state_check_with_doc_watch_reports_both_in_one_run(env, capsys):
+    """P-04 — 세션 훅이 프로세스 하나로 상태 변경과 문서 검사를 함께 받는다(구분 줄로 나뉨)."""
+    hand = _doc_env(env)
+    st.refresh_doc_watch(env["reg"], env["db"])
+    _bump(hand, "아주 긴 본문")
+    assert cli.main(["state-check", "--doc-watch", "--registry", str(env["reg"]), "--db", str(env["db"])]) == 0
+    state_part, sep, doc_part = capsys.readouterr().out.partition(cli.DOC_WATCH_SEPARATOR)
+    assert sep and "인수인계.md" in doc_part and "한도 5자" in doc_part
+    assert "인수인계.md" not in state_part
+    # 플래그가 없으면 예전 출력 그대로(구분 줄 없음)
+    cli.main(["state-check", "--registry", str(env["reg"]), "--db", str(env["db"])])
+    assert cli.DOC_WATCH_SEPARATOR not in capsys.readouterr().out
