@@ -423,6 +423,12 @@ def _run() -> None:
             state_changes = ssot_state.check_all(registry_path, source="watchdog")["count"]
         except Exception as e:
             log.warning("상태 DB 점검 실패(워치독 본 작업엔 영향 없음): %s", e)
+        # D-123 — 문서 검사 감시 목록만 갱신한다(등록 루트 전체 탐색은 하루 1회). 검사는 다음
+        # 세션 시작 훅(`cli.py doc-watch`) 몫 — 여기서 검사하면 바뀐 문서가 세션에 안 뜬다.
+        try:
+            ssot_state.refresh_doc_watch(registry_path)
+        except Exception as e:
+            log.warning("문서 감시 목록 갱신 실패(워치독 본 작업엔 영향 없음): %s", e)
 
     roots_count = len(router_registry.load_roots(registry_path))
     labeled_count = len(router_registry.load_labeled_folders(registry_path))

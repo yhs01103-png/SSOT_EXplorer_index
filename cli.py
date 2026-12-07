@@ -428,6 +428,21 @@ def _cmd_doc_check(args: argparse.Namespace) -> int:
     return 1 if issues else 0
 
 
+def _cmd_doc_watch(args: argparse.Namespace) -> int:
+    """D-123 — 감시 목록에서 바뀐 문서만 검사한다(세션 시작 훅용, 빠름). --refresh면 목록부터 다시 찾는다(워치독과 같은 전체 탐색)."""
+    registry_path, db_path = _state_paths(args)
+    try:
+        if args.refresh:
+            ssot_state.refresh_doc_watch(registry_path, db_path)
+        found = ssot_state.check_doc_watch(registry_path, db_path)
+    except ValueError as e:  # DB가 다른 레지스트리 전용
+        print(str(e), file=sys.stderr)
+        return 1
+    lines = [i["text"] for f in found for i in f["issues"]]
+    print("\n".join(lines) if lines else "문제 없음.")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="ssot", description="SSOT_Explorer — GUI 없이 분류/동기화/등록")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -534,6 +549,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_doc.add_argument("--registry", default=None, help="ssot-roots.json 경로(생략 시 기본 위치)")
     p_doc.add_argument("--json", action="store_true", help="JSON으로 출력")
     p_doc.set_defaults(func=_cmd_doc_check)
+
+    p_watch = sub.add_parser("doc-watch", help="감시 목록에서 바뀐 문서만 검사(세션 시작 훅용, D-123). --refresh면 목록부터 다시 찾음")
+    _add_state_args(p_watch)
+    p_watch.add_argument("--refresh", action="store_true", help="등록 루트 전체에서 감시 대상 문서를 다시 찾는다(느림)")
+    p_watch.set_defaults(func=_cmd_doc_watch)
 
     return parser
 

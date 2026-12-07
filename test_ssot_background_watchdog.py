@@ -761,3 +761,21 @@ def test_main_records_state_changes_in_log_and_toast(tmp_path, monkeypatch):
     last = watchdog.load_watchdog_log(log_path)[-1]
     assert last["stateChanges"] == 1
     assert any("레지스트리/문서 변경 1건" in b for b in toasts)
+
+
+def test_main_refreshes_doc_watch_list_but_does_not_check(tmp_path, monkeypatch):
+    """D-123 — 워치독은 감시 목록만 갱신한다(전체 탐색은 하루 1회). 검사는 세션 시작 훅 몫이라
+    여기서 check_doc_watch를 부르면 바뀐 문서가 세션에서 안 보이게 된다."""
+    registry_path = tmp_path / "ssot-roots.json"
+    rr.add_root({"label": "a", "path": str(tmp_path)}, registry_path)
+    monkeypatch.setenv("SSOT_REGISTRY_PATH", str(registry_path))
+    monkeypatch.setattr(watchdog, "WATCHDOG_LOG_PATH", tmp_path / "log.json")
+    monkeypatch.setattr(watchdog, "send_toast", lambda title, body: None)
+    calls = []
+    monkeypatch.setattr(ssot_state, "check_all", lambda *a, **k: {"count": 0})
+    monkeypatch.setattr(ssot_state, "refresh_doc_watch", lambda reg, *a, **k: calls.append(("refresh", reg)) or 3)
+    monkeypatch.setattr(ssot_state, "check_doc_watch", lambda *a, **k: calls.append(("check",)) or [])
+
+    watchdog.main()
+
+    assert calls == [("refresh", registry_path)]

@@ -38,6 +38,7 @@ from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
+import doc_check
 import router_registry
 import router_sync
 from router_paths import STATE_DB_PATH
@@ -86,6 +87,13 @@ CREATE TABLE IF NOT EXISTS file_changes (
   seen_at TEXT NOT NULL,
   diff TEXT,
   ack_at TEXT
+);
+CREATE TABLE IF NOT EXISTS doc_watch (
+  path TEXT PRIMARY KEY,
+  size INTEGER NOT NULL,
+  mtime_ns INTEGER NOT NULL,
+  checked_at TEXT,
+  issues TEXT
 );
 """
 
@@ -355,6 +363,55 @@ def check_files(registry_path: Path, db_path: Path | None = None) -> list[dict]:
                 conn.execute("DELETE FROM file_state WHERE path=?", (row["path"],))
         conn.commit()
     return new_changes
+
+
+# ------------------------------------------------------------ 문서 감시(D-123)
+
+def refresh_doc_watch(registry_path: Path, db_path: Path | None = None) -> int:
+    """등록 루트 전체에서 `docCheck.rules`에 걸리는 문서를 찾아 감시 목록을 갱신하고 개수를 돌려준다.
+    새 문서는 size -1로 넣어 다음 `check_doc_watch`가 검사하게 하고, 사라진 문서 행은 지운다.
+    전체 탐색이라 워치독(하루 1회)과 `cli.py doc-watch --refresh`에서만 부른다."""
+    data = _read_registry_json(registry_path)
+    roots = [Path(r["path"]) for r in data.get("roots", []) if isinstance(r, dict) and r.get("path")]
+    # 비교는 대소문자를 무시한 경로로, 저장·표시는 실제 경로 그대로(사용자가 읽는 알림에 나온다)
+    found = {_norm_path(p): str(Path(os.path.abspath(p))) for p in doc_check.discover(roots, doc_check.load_rules(registry_path))}
+    with closing(_connect(db_path, registry_path)) as conn:
+        known = {_norm_path(row["path"]): row["path"] for row in conn.execute("SELECT path FROM doc_watch").fetchall()}
+        for key in found.keys() - known.keys():
+            conn.execute("INSERT INTO doc_watch (path, size, mtime_ns) VALUES (?, -1, -1)", (found[key],))
+        for key in known.keys() - found.keys():
+            conn.execute("DELETE FROM doc_watch WHERE path=?", (known[key],))
+        conn.commit()
+    return len(found)
+
+
+def check_doc_watch(registry_path: Path, db_path: Path | None = None) -> list[dict]:
+    """감시 목록에서 크기·수정 시각이 바뀐 문서만 doc_check로 검사해 저장하고, 문제가 있는 것만
+    [{path, issues:[{kind,target,hint,text}]}]로 돌려준다. 바뀌지 않은 문서는 다시 띄우지 않는다
+    — 누가 고쳤든(에디터·Codex·스크립트) 다음 세션 시작 때 한 번 잡힌다."""
+    rules = doc_check.load_rules(registry_path)
+    out: list[dict] = []
+    with closing(_connect(db_path, registry_path)) as conn:
+        now = _now()
+        for row in conn.execute("SELECT * FROM doc_watch ORDER BY path").fetchall():
+            try:
+                st = Path(row["path"]).stat()
+            except OSError:
+                continue  # 지워진 문서는 다음 목록 갱신 때 빠진다
+            if row["size"] == st.st_size and row["mtime_ns"] == st.st_mtime_ns:
+                continue
+            issues = [
+                {"kind": i.kind, "target": i.target, "hint": i.hint, "text": doc_check.format_issue(i)}
+                for i in doc_check.check_file(Path(row["path"]), rules)
+            ]
+            conn.execute(
+                "UPDATE doc_watch SET size=?, mtime_ns=?, checked_at=?, issues=? WHERE path=?",
+                (st.st_size, st.st_mtime_ns, now, json.dumps(issues, ensure_ascii=False), row["path"]),
+            )
+            conn.commit()  # 문서마다 저장 — 훅 시간 제한에 끊겨도 검사한 만큼은 남아 다음 세션이 이어서 한다
+            if issues:
+                out.append({"path": row["path"], "issues": issues})
+    return out
 
 
 # ------------------------------------------------------------------ 종합/확인

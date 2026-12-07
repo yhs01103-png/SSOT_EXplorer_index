@@ -267,3 +267,49 @@ def test_cli_reports_binding_error_without_traceback(env, tmp_path, capsys):
     other.write_text(json.dumps({"roots": []}), encoding="utf-8")
     assert cli.main(["state-check", "--registry", str(other), "--db", str(env["db"])]) == 1
     assert "다른 레지스트리" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------- 문서 감시(D-123)
+
+def _doc_env(env):
+    hand = env["root"] / "인수인계" / "인수인계.md"
+    hand.parent.mkdir()
+    hand.write_text("짧음", encoding="utf-8")
+    data = dict(env["base"], docCheck={"rules": [{"glob": "**/인수인계/*.md", "limit": 5}]})
+    env["write"](data)
+    return hand
+
+
+def _bump(path, text):
+    path.write_text(text, encoding="utf-8")
+    t = path.stat().st_mtime_ns + 2_000_000_000
+    os.utime(path, ns=(t, t))
+
+
+def test_doc_watch_checks_only_changed_docs_and_reports_each_problem_once(env):
+    hand = _doc_env(env)
+    assert st.refresh_doc_watch(env["reg"], env["db"]) == 1
+    assert st.check_doc_watch(env["reg"], env["db"]) == []  # 처음 검사: 문제 없음
+    _bump(hand, "아주 긴 본문")  # 에디터로 고친 것처럼(훅 없이)
+    found = st.check_doc_watch(env["reg"], env["db"])
+    assert [(f["path"], f["issues"][0]["kind"]) for f in found] == [(str(hand), "limit")]
+    assert st.check_doc_watch(env["reg"], env["db"]) == []  # 다시 바뀌기 전엔 다시 안 띄움
+
+
+def test_doc_watch_refresh_drops_deleted_docs(env):
+    hand = _doc_env(env)
+    st.refresh_doc_watch(env["reg"], env["db"])
+    hand.unlink()
+    assert st.refresh_doc_watch(env["reg"], env["db"]) == 0
+    assert st.check_doc_watch(env["reg"], env["db"]) == []
+
+
+def test_cli_doc_watch_refresh_then_reports(env, capsys):
+    hand = _doc_env(env)
+    _bump(hand, "아주 긴 본문")
+    args = ["doc-watch", "--registry", str(env["reg"]), "--db", str(env["db"])]
+    assert cli.main(args) == 0
+    assert "문제 없음" in capsys.readouterr().out  # 목록이 비어 있으면 검사할 것이 없다(세션 훅은 탐색하지 않음)
+    assert cli.main(args + ["--refresh"]) == 0
+    out = capsys.readouterr().out
+    assert "인수인계.md" in out and "한도 5자" in out

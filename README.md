@@ -153,7 +153,10 @@ ssot classify "..." --full             # 6단계 전체(시맨틱 포함, 느릴
 ssot sync <label>                      # CLAUDE.md/AGENTS.md/Cursor/Windsurf 동시 갱신
 ssot init [path]                       # 등록 후보 폴더만 나열(자동 등록 안 함)
 ssot doc-check <파일|폴더>...           # 문서 글자 수 한도(레지스트리 docCheck.rules)·백틱 경로 검사(D-122)
+ssot doc-watch [--refresh]             # 감시 목록에서 바뀐 문서만 검사(D-123) — --refresh는 등록 루트 전체 재탐색(약 20초)
 ```
+
+감지는 두 겹이다(D-123): ① Claude Code가 Write/Edit로 문서를 고치면 그 자리에서 훅이 `doc-check` ② 누가 어떻게 고쳤든(에디터·Codex·스크립트) 매일 워치독이 `docCheck.rules`에 맞는 문서 목록을 상태 DB `doc_watch`에 갱신하고, 세션 시작 훅(`ssot_session_context.py`)이 `doc-watch`로 크기·수정 시각이 바뀐 문서만 검사해 문제가 있을 때 "📄 문서 검사"로 띄운다(같은 결과는 문서가 다시 바뀌기 전까지 한 번만). 새로 만든 문서는 다음 워치독 실행(또는 `doc-watch --refresh`) 뒤부터 감시된다.
 
 `doc-check`는 PostToolUse 훅(`~/.claude/hooks/ssot_index_reminder.py`)도 부른다. 등록 루트 밑 문서를 Write/Edit하면 자동으로 검사하고, 문제가 있을 때만 `[문서 검사]`로 알린다. 한도를 바꾸거나 새 문서에 한도를 걸 때는 코드가 아니라 레지스트리 `docCheck.rules`(`glob`·`limit`·`exclude`, 위에서부터 처음 맞는 규칙 하나)를 고친다. 경로는 구분자가 있는 백틱 토큰만 본다. 첫 폴더가 문서 상위 어디에도 없는 예시 경로, `레거시_이관`·`이관` 보관본, git이 무시하는 로컬 파일은 건너뛴다.
 
