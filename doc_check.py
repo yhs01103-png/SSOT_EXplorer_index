@@ -112,17 +112,22 @@ def _git_ignored(root: Path, doc: Path, tok: str) -> bool:
     문서마다 기준 폴더가 달라 루트와 문서 폴더 두 곳에서 물어본다."""
     if not (root / ".git").exists():
         return False
-    rel = tok.replace("\\", "/").rstrip("/")
-    for base in dict.fromkeys([root, doc.parent]):
+
+    def ignored(base: Path, rel: str) -> bool:
         try:
             done = subprocess.run(
                 ["git", "-C", str(base), "check-ignore", "-q", "--no-index", rel], capture_output=True, timeout=5
             )
         except (OSError, subprocess.SubprocessError):
             return False
-        if done.returncode == 0:
-            return True
-    return False
+        return done.returncode == 0
+
+    rel = tok.replace("\\", "/").rstrip("/")
+    if ignored(root, rel):
+        return True
+    # 문서 폴더 기준은 그 폴더 자체가 무시 대상이 아닐 때만 — 무시 폴더(설계 문서 폴더 등) 안의 문서면
+    # 그 아래 경로가 전부 '무시됨'으로 보여 깨진 경로를 하나도 못 잡는다.
+    return doc.parent != root and not ignored(doc.parent, doc.name) and ignored(doc.parent, rel)
 
 
 def check_file(
@@ -152,6 +157,23 @@ def check_file(
         hint = found[0].relative_to(root).as_posix() if found else None
         issues.append(Issue(doc, "path", tok, hint))
     return issues
+
+
+def discover(roots: list[Path], rules: list[dict]) -> list[Path]:
+    """D-123 — 등록 루트들을 걸어 규칙(`limit_for`)에 걸리는 문서를 찾는다. 중첩 루트는 한 번만,
+    무거운 폴더·보관본은 건너뛴다. 전체를 걷는 일이라 워치독(하루 1회)에서만 부른다."""
+    found: dict[str, Path] = {}
+    for root in map(Path, roots):
+        if not root.is_dir():
+            continue
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and d not in ARCHIVE_DIRS]
+            for name in filenames:
+                p = Path(dirpath) / name
+                key = os.path.normcase(str(p))
+                if key not in found and limit_for(p, rules) is not None:
+                    found[key] = p
+    return list(found.values())
 
 
 def check_paths(paths: list[Path], rules: list[dict]) -> list[Issue]:

@@ -94,3 +94,26 @@ def test_check_paths_walks_md_files_and_skips_archive_folders(tmp_path):
     line = doc_check.format_issue(issues[0])
     assert "a.md" in line and "sub/없음.md" in line
     assert doc_check.is_archived(tmp_path / "레거시_이관" / "옛.md")
+
+
+def test_discover_finds_rule_matched_docs_once_across_nested_roots(tmp_path):
+    rules = [{"glob": "**/인수인계/*.md", "limit": 100}]
+    a = _write(tmp_path / "p1" / "설계도" / "인수인계" / "인수인계.md", "x")
+    b = _write(tmp_path / "p1" / "sub" / "인수인계" / "구현_프롬프트.md", "x")
+    _write(tmp_path / "p1" / "설계도" / "결정이력.md", "x")  # 규칙 밖
+    _write(tmp_path / "p1" / "node_modules" / "인수인계" / "x.md", "x")  # 무거운 폴더
+    _write(tmp_path / "p1" / "레거시_이관" / "인수인계" / "옛.md", "x")  # 보관본
+    found = doc_check.discover([tmp_path / "p1", tmp_path / "p1" / "sub", tmp_path / "없는루트"], rules)
+    assert sorted(found) == sorted([a, b])
+
+
+def test_doc_inside_ignored_folder_still_reports_missing_paths(tmp_path):
+    """문서 자체가 git 무시 폴더(설계 문서 폴더 등)에 있으면, 문서 폴더 기준 경로가 전부 '무시됨'으로
+    보여 깨진 경로를 하나도 못 잡던 결함(2026-12-07 doc-watch 실측에서 발견)."""
+    import subprocess
+
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / ".gitignore").write_text("설계도/\n", encoding="utf-8")
+    (tmp_path / "scripts").mkdir()
+    doc = _write(tmp_path / "설계도" / "인수인계" / "a.md", "`scripts/없는파일.py`")
+    assert [i.target for i in doc_check.check_file(doc, [])] == ["scripts/없는파일.py"]
