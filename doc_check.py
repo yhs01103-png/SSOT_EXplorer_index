@@ -107,18 +107,22 @@ def _status(tok: str, doc: Path) -> str:
     return "example"
 
 
-def _git_ignored(root: Path, tok: str) -> bool:
-    """git이 무시하는 로컬·비밀 파일(`key.properties`, `*.local.json`)은 이 체크아웃에 없어도 정상이다."""
+def _git_ignored(root: Path, doc: Path, tok: str) -> bool:
+    """git이 무시하는 로컬·비밀 파일(`key.properties`, `*.local.json`)은 이 체크아웃에 없어도 정상이다.
+    문서마다 기준 폴더가 달라 루트와 문서 폴더 두 곳에서 물어본다."""
     if not (root / ".git").exists():
         return False
-    try:
-        done = subprocess.run(
-            ["git", "-C", str(root), "check-ignore", "-q", "--no-index", tok.replace("\\", "/").rstrip("/")],
-            capture_output=True, timeout=5,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return done.returncode == 0
+    rel = tok.replace("\\", "/").rstrip("/")
+    for base in dict.fromkeys([root, doc.parent]):
+        try:
+            done = subprocess.run(
+                ["git", "-C", str(base), "check-ignore", "-q", "--no-index", rel], capture_output=True, timeout=5
+            )
+        except (OSError, subprocess.SubprocessError):
+            return False
+        if done.returncode == 0:
+            return True
+    return False
 
 
 def check_file(
@@ -139,7 +143,7 @@ def check_file(
     root = _project_root(doc)
     index = None
     for tok in dict.fromkeys(path_tokens(text)):
-        if _status(tok, doc) != "missing" or _git_ignored(root, tok):
+        if _status(tok, doc) != "missing" or _git_ignored(root, doc, tok):
             continue
         if index is None:
             cache = _cache if _cache is not None else {}

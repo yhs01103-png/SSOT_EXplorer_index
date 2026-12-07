@@ -76,6 +76,11 @@ def test_git_ignored_local_files_may_be_absent(tmp_path):
     (tmp_path / "android").mkdir()
     doc = _write(tmp_path / "a.md", "`android/key.properties` `android/없음.gradle`")
     assert [i.target for i in doc_check.check_file(doc, [])] == ["android/없음.gradle"]
+    # 하위 폴더 문서는 그 폴더 기준 경로로 적는다(client/CLAUDE.md의 `env/x.local.json`)
+    (tmp_path / ".gitignore").write_text("key.properties\nclient/env/*.local.json\n", encoding="utf-8")
+    (tmp_path / "client" / "env").mkdir(parents=True)
+    sub = _write(tmp_path / "client" / "CLAUDE.md", "`env/common.local.json`")
+    assert doc_check.check_file(sub, []) == []
 
 
 def test_check_paths_walks_md_files_and_skips_archive_folders(tmp_path):
